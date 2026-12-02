@@ -334,7 +334,7 @@ export function ProviderFields({ value, onChange, compact }: Props): React.JSX.E
             </div>
           ) : null}
           {oauthError ? <div className="inline-error">{oauthError}</div> : null}
-          {oauthPending?.mode === 'manual' || oauthPending?.mode === 'device' ? (
+          {oauthPending ? (
             <button
               type="button"
               className="link-button"
