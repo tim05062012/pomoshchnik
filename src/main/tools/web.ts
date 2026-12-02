@@ -6,6 +6,7 @@ import { Readability } from '@mozilla/readability'
 import TurndownService from 'turndown'
 import { fileKindOf, ensureParent, relativeDisplay, resolveSafePath } from './paths'
 import { extractPdfBuffer, formatBytes } from './extract'
+import { translate } from '../../shared/i18n'
 import type { ToolDefinition, ToolOutcome } from './types'
 
 const USER_AGENT =
@@ -397,7 +398,10 @@ export const webTools: ToolDefinition[] = [
       required: ['query'],
       additionalProperties: false
     },
-    label: (args) => `Ищу в интернете: «${String(args.query ?? '')}»`,
+    label: (args, locale) =>
+      translate(locale, 'Ищу в интернете: «{query}»', {
+        query: String(args.query ?? '')
+      }),
     run: async (args, ctx) => {
       const query = String(args.query ?? '').trim()
       if (!query) return { ok: false, summary: 'Пустой поисковый запрос' }
@@ -436,12 +440,12 @@ export const webTools: ToolDefinition[] = [
       required: ['url'],
       additionalProperties: false
     },
-    label: (args) => {
+    label: (args, locale) => {
       try {
         const host = new URL(String(args.url ?? '')).hostname.replace(/^www\./, '')
-        return `Читаю сайт ${host}`
+        return translate(locale, 'Читаю сайт {host}', { host })
       } catch {
-        return 'Читаю сайт'
+        return translate(locale, 'Читаю сайт')
       }
     },
     run: async (args) => {
@@ -486,11 +490,14 @@ export const webTools: ToolDefinition[] = [
       required: ['url'],
       additionalProperties: false
     },
-    label: (args) => {
+    label: (args, locale) => {
       try {
-        return `Скачиваю ${decodeURIComponent(new URL(String(args.url ?? '')).pathname.split('/').pop() || 'файл')}`
+        const name = decodeURIComponent(
+          new URL(String(args.url ?? '')).pathname.split('/').pop() || 'файл'
+        )
+        return translate(locale, 'Скачиваю {name}', { name })
       } catch {
-        return 'Скачиваю файл'
+        return translate(locale, 'Скачиваю файл')
       }
     },
     run: async (args, ctx) => {

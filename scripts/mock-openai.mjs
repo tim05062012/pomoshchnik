@@ -29,6 +29,25 @@ function textOf(message) {
 }
 
 function buildToolCall(text) {
+  if (/плагин/i.test(text) && /установ|install/i.test(text)) {
+    return {
+      name: 'manage_plugins',
+      args: { action: 'install', id: 'weather' }
+    }
+  }
+  if (/\bmcp\b/i.test(text) && /добав|add/i.test(text)) {
+    return {
+      name: 'manage_mcp',
+      args: {
+        action: 'add',
+        name: 'Test MCP',
+        transport: 'stdio',
+        command: 'node',
+        args: ['-e', 'process.exit(0)'],
+        enabled: false
+      }
+    }
+  }
   if (/прочитай|прочти|read/i.test(text) && /pdf/i.test(text)) {
     return {
       name: 'read_file',
@@ -97,6 +116,15 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'GET' && req.url === '/v1/models') {
     res.writeHead(200, { 'Content-Type': 'application/json' })
     res.end(JSON.stringify({ object: 'list', data: [{ id: 'mock-model', object: 'model' }] }))
+    return
+  }
+
+  if (req.method === 'POST' && req.url === '/v1/audio/transcriptions') {
+    for await (const _part of req) {
+      // consume the multipart body
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({ text: 'тестовая речь' }))
     return
   }
 
@@ -173,7 +201,11 @@ const server = http.createServer(async (req, res) => {
                 ? toolContent.includes('Проверка PDF')
                   ? 'PDF прочитан. Текст извлёкся корректно.'
                   : 'ОШИБКА ЧТЕНИЯ PDF'
-                : 'Готово! Я создал документ Word «Тест от помощника.docx». Откройте его кнопкой «Открыть».'
+                : toolName === 'manage_plugins'
+                  ? 'Плагин погоды установлен.'
+                  : toolName === 'manage_mcp'
+                    ? 'MCP-сервер добавлен.'
+                    : 'Готово! Я создал документ Word «Тест от помощника.docx». Откройте его кнопкой «Открыть».'
 
       for (let i = 0; i < text.length; i += 5) {
         await sleep(6)

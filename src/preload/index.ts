@@ -4,14 +4,20 @@ import type {
   AppInfo,
   AppSettings,
   AttachmentRef,
+  ChatMessage,
   Conversation,
   ConversationMeta,
+  FileEntry,
+  FilePreview,
+  GeneratedFile,
   McpServerSettings,
   McpServerStatus,
+  PluginStatus,
   ProviderSettings,
   ProviderTestResult,
   SendMessagePayload,
   SendMessageResult,
+  TranscriptionResult,
   UpdateStatus
 } from '../shared/types'
 
@@ -20,13 +26,29 @@ const api = {
   saveSettings: (patch: Partial<AppSettings>): Promise<AppSettings> =>
     ipcRenderer.invoke('settings:save', patch),
   pickWorkspace: (): Promise<string | null> => ipcRenderer.invoke('settings:pickWorkspace'),
-  testProvider: (provider: ProviderSettings): Promise<ProviderTestResult> =>
-    ipcRenderer.invoke('settings:testProvider', provider),
-  listModels: (provider: ProviderSettings): Promise<string[]> =>
-    ipcRenderer.invoke('settings:listModels', provider),
+  testProvider: (
+    provider: ProviderSettings,
+    locale: 'ru' | 'en' = 'ru'
+  ): Promise<ProviderTestResult> =>
+    ipcRenderer.invoke('settings:testProvider', provider, locale),
+  listModels: (provider: ProviderSettings, locale: 'ru' | 'en' = 'ru'): Promise<string[]> =>
+    ipcRenderer.invoke('settings:listModels', provider, locale),
   testMcp: (config: McpServerSettings): Promise<McpServerStatus> =>
     ipcRenderer.invoke('settings:testMcp', config),
   getMcpStatus: (): Promise<McpServerStatus[]> => ipcRenderer.invoke('mcp:status'),
+  getPluginStatus: (): Promise<PluginStatus[]> => ipcRenderer.invoke('plugins:status'),
+  setPluginState: (payload: {
+    id: string
+    installed?: boolean
+    enabled?: boolean
+  }): Promise<PluginStatus[]> => ipcRenderer.invoke('plugins:set', payload),
+  onPluginsStatus: (callback: (statuses: PluginStatus[]) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, statuses: PluginStatus[]): void => {
+      callback(statuses)
+    }
+    ipcRenderer.on('plugins:status', listener)
+    return () => ipcRenderer.removeListener('plugins:status', listener)
+  },
 
   pickFiles: (conversationId: string): Promise<{ added: AttachmentRef[]; errors: string[] }> =>
     ipcRenderer.invoke('files:pick', conversationId),
@@ -35,10 +57,34 @@ const api = {
     paths: string[]
   ): Promise<{ added: AttachmentRef[]; errors: string[] }> =>
     ipcRenderer.invoke('files:addPaths', { conversationId, paths }),
+  addFileBuffer: (
+    conversationId: string,
+    data: ArrayBuffer,
+    name: string,
+    mime: string
+  ): Promise<{ added: AttachmentRef | null; error?: string }> =>
+    ipcRenderer.invoke('files:addBuffer', { conversationId, data, name, mime }),
+  listFiles: (query = ''): Promise<FileEntry[]> => ipcRenderer.invoke('files:tree', query),
+  previewFile: (target: string): Promise<FilePreview> =>
+    ipcRenderer.invoke('files:preview', target),
+  trashFile: (target: string): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke('files:trash', target),
+  captureScreen: (
+    conversationId: string
+  ): Promise<{ added: AttachmentRef | null; error?: string }> =>
+    ipcRenderer.invoke('screenshots:capture', conversationId),
+  transcribe: (
+    data: ArrayBuffer,
+    mime: string,
+    language: 'auto' | 'ru' | 'en'
+  ): Promise<TranscriptionResult> =>
+    ipcRenderer.invoke('voice:transcribe', { data, mime, language }),
   getPathForFile: (file: File): string => webUtils.getPathForFile(file),
 
   listConversations: (): Promise<ConversationMeta[]> =>
     ipcRenderer.invoke('conversations:list'),
+  searchConversations: (query: string): Promise<ConversationMeta[]> =>
+    ipcRenderer.invoke('conversations:search', query),
   createConversation: (): Promise<ConversationMeta> =>
     ipcRenderer.invoke('conversations:create'),
   getConversation: (id: string): Promise<Conversation | null> =>
@@ -47,11 +93,29 @@ const api = {
     ipcRenderer.invoke('conversations:delete', id),
   renameConversation: (id: string, title: string): Promise<ConversationMeta | null> =>
     ipcRenderer.invoke('conversations:rename', { id, title }),
+  pinConversation: (id: string, pinned: boolean): Promise<ConversationMeta | null> =>
+    ipcRenderer.invoke('conversations:pin', { id, pinned }),
+  exportConversation: (
+    id: string,
+    format: 'docx' | 'pdf'
+  ): Promise<{ ok: boolean; file?: GeneratedFile; error?: string }> =>
+    ipcRenderer.invoke('conversations:export', { id, format }),
+  rewindConversation: (
+    id: string,
+    messageId: string
+  ): Promise<{
+    ok: boolean
+    conversation?: Conversation
+    message?: ChatMessage
+    error?: string
+  }> => ipcRenderer.invoke('conversations:rewind', { id, messageId }),
 
   sendMessage: (payload: SendMessagePayload): Promise<SendMessageResult> =>
     ipcRenderer.invoke('chat:send', payload),
   abort: (conversationId: string): Promise<boolean> =>
     ipcRenderer.invoke('chat:abort', conversationId),
+  regenerate: (conversationId: string): Promise<SendMessageResult> =>
+    ipcRenderer.invoke('chat:regenerate', conversationId),
 
   onAgentEvent: (callback: (payload: AgentEventEnvelope) => void): (() => void) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: AgentEventEnvelope): void => {

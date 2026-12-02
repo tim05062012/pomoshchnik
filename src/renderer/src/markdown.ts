@@ -10,14 +10,16 @@ function escapeHtml(value: string): string {
 }
 
 const renderer = new marked.Renderer()
+let copyLabel = 'Копировать'
+let codeLabel = 'код'
 
 renderer.code = ({ text, lang }: { text: string; lang?: string }) => {
-  const language = (lang || 'код').trim()
+  const language = (lang || codeLabel).trim()
   return `<div class="code-block"><div class="code-head"><span>${escapeHtml(
     language
   )}</span><button type="button" class="copy-code" data-code="${encodeURIComponent(
     text
-  )}">Копировать</button></div><pre><code>${escapeHtml(text)}</code></pre></div>`
+  )}">${escapeHtml(copyLabel)}</button></div><pre><code>${escapeHtml(text)}</code></pre></div>`
 }
 
 renderer.link = ({ href, title, text }: { href: string; title?: string | null; text: string }) => {
@@ -39,7 +41,14 @@ marked.use({
   breaks: true
 })
 
-export function renderMarkdown(source: string): string {
+export function renderMarkdown(
+  source: string,
+  labels?: { copy: string; code: string }
+): string {
+  if (labels) {
+    copyLabel = labels.copy
+    codeLabel = labels.code
+  }
   const raw = marked.parse(source ?? '') as string
   return DOMPurify.sanitize(raw, {
     ADD_ATTR: ['target', 'data-code', 'rel'],

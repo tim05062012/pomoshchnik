@@ -1,13 +1,11 @@
+import { dateLocale, formatBytesLocalized, type Locale } from '../../shared/i18n'
 import type { FileKind, GeneratedFile } from '../../shared/types'
 
-export function formatSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 Б'
-  if (bytes < 1024) return `${bytes} Б`
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} КБ`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`
+export function formatSize(bytes: number, locale: Locale = 'ru'): string {
+  return formatBytesLocalized(bytes, locale)
 }
 
-export function formatDate(ts: number): string {
+export function formatDate(ts: number, locale: Locale = 'ru'): string {
   const date = new Date(ts)
   const now = new Date()
   const sameDay =
@@ -15,21 +13,36 @@ export function formatDate(ts: number): string {
     date.getMonth() === now.getMonth() &&
     date.getFullYear() === now.getFullYear()
   if (sameDay) {
-    return new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' }).format(date)
+    return new Intl.DateTimeFormat(dateLocale(locale), {
+      hour: '2-digit',
+      minute: '2-digit'
+    }).format(date)
   }
-  return new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: 'short' }).format(date)
+  return new Intl.DateTimeFormat(dateLocale(locale), {
+    day: '2-digit',
+    month: 'short'
+  }).format(date)
 }
 
-export function groupLabel(ts: number): string {
+export function groupLabel(ts: number, locale: Locale = 'ru'): string {
   const date = new Date(ts)
   const now = new Date()
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
   const startOfYesterday = startOfToday - 86_400_000
   const startOfWeek = startOfToday - 6 * 86_400_000
-  if (date.getTime() >= startOfToday) return 'Сегодня'
-  if (date.getTime() >= startOfYesterday) return 'Вчера'
-  if (date.getTime() >= startOfWeek) return 'На этой неделе'
-  return new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric' }).format(date)
+  if (date.getTime() >= startOfToday) {
+    return locale === 'en' ? 'Today' : 'Сегодня'
+  }
+  if (date.getTime() >= startOfYesterday) {
+    return locale === 'en' ? 'Yesterday' : 'Вчера'
+  }
+  if (date.getTime() >= startOfWeek) {
+    return locale === 'en' ? 'This week' : 'На этой неделе'
+  }
+  return new Intl.DateTimeFormat(dateLocale(locale), {
+    month: 'long',
+    year: 'numeric'
+  }).format(date)
 }
 
 export function fileKind(file: Pick<GeneratedFile, 'kind' | 'name'>): FileKind {
@@ -55,6 +68,6 @@ export function errorText(error: unknown): string {
   try {
     return JSON.stringify(error)
   } catch {
-    return 'Неизвестная ошибка'
+    return 'Unknown error'
   }
 }

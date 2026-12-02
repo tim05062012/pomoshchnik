@@ -25,7 +25,8 @@ function toMeta(conv: Conversation): ConversationMeta {
     title: conv.title,
     createdAt: conv.createdAt,
     updatedAt: conv.updatedAt,
-    messageCount: conv.messages.length
+    messageCount: conv.messages.length,
+    pinned: Boolean(conv.pinned)
   }
 }
 
@@ -44,6 +45,7 @@ function readConversation(id: string): Conversation | null {
       createdAt: typeof data.createdAt === 'number' ? data.createdAt : Date.now(),
       updatedAt: typeof data.updatedAt === 'number' ? data.updatedAt : Date.now(),
       messageCount: data.messages.length,
+      pinned: Boolean(data.pinned),
       messages: data.messages
     }
   } catch {
@@ -76,6 +78,7 @@ export function createConversation(): ConversationMeta {
     createdAt: now,
     updatedAt: now,
     messageCount: 0,
+    pinned: false,
     messages: []
   }
   writeConversation(conv)
@@ -103,8 +106,41 @@ export function listConversations(): ConversationMeta[] {
     }
     metas.push(toMeta(conv))
   }
-  metas.sort((a, b) => b.updatedAt - a.updatedAt)
+  metas.sort((a, b) => {
+    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
+    return b.updatedAt - a.updatedAt
+  })
   return metas
+}
+
+export function searchConversations(query: string): ConversationMeta[] {
+  const needle = query.trim().toLowerCase()
+  if (!needle) return listConversations()
+  ensureDir(conversationsDir())
+  const results: ConversationMeta[] = []
+  let files: string[] = []
+  try {
+    files = fs.readdirSync(conversationsDir()).filter((file) => file.endsWith('.json'))
+  } catch {
+    return []
+  }
+  for (const file of files) {
+    const id = file.slice(0, -5)
+    if (!SAFE_ID.test(id)) continue
+    const conv = readConversation(id)
+    if (!conv || isEmptyConversation(conv)) continue
+    const inTitle = conv.title.toLowerCase().includes(needle)
+    const inMessages = conv.messages.some(
+      (message) => message.content.toLowerCase().includes(needle)
+    )
+    if (inTitle || inMessages) results.push(toMeta(conv))
+    if (results.length >= 100) break
+  }
+  results.sort((a, b) => {
+    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
+    return b.updatedAt - a.updatedAt
+  })
+  return results
 }
 
 export function getConversation(id: string): Conversation | null {
@@ -171,4 +207,51 @@ export function deleteConversation(id: string): boolean {
 
 export function renameConversation(id: string, title: string): ConversationMeta | null {
   return updateConversation(id, { title })
+}
+
+export function setPinned(id: string, pinned: boolean): ConversationMeta | null {
+  const conv = readConversation(id)
+  if (!conv) return null
+  conv.pinned = pinned
+  conv.updatedAt = Date.now()
+  writeConversation(conv)
+  return toMeta(conv)
+}
+
+export function removeLastAssistant(
+  id: string
+): { conversation: Conversation; removed: ChatMessage | null } | null {
+  const conv = readConversation(id)
+  if (!conv) return null
+  let removed: ChatMessage | null = null
+  for (let i = conv.messages.length - 1; i >= 0; i--) {
+    if (conv.messages[i].role === 'assistant') {
+      removed = conv.messages[i]
+      conv.messages.splice(i, 1)
+      break
+    }
+  }
+  conv.updatedAt = Date.now()
+  conv.messageCount = conv.messages.length
+  writeConversation(conv)
+  return { conversation: conv, removed }
+}
+
+export function rewindToMessage(
+  id: string,
+  messageId: string
+): { conversation: Conversation; message: ChatMessage } | null {
+  const conv = readConversation(id)
+  if (!conv) return null
+  const index = conv.messages.findIndex((message) => message.id === messageId)
+  if (index < 0) return null
+  const message = conv.messages[index]
+  conv.messages = conv.messages.slice(0, index)
+  if (!conv.messages.some((item) => item.role === 'user')) {
+    conv.title = 'Новый чат'
+  }
+  conv.updatedAt = Date.now()
+  conv.messageCount = conv.messages.length
+  writeConversation(conv)
+  return { conversation: conv, message }
 }

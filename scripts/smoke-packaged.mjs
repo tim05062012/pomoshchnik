@@ -125,6 +125,54 @@ try {
     throw new Error('PDF в упакованной версии слишком маленький')
   }
 
+  const pdfPreview = await page.evaluate(
+    (target) => window.api.previewFile(target),
+    path.join(workspace, pdf)
+  )
+  if (!pdfPreview.ok || !pdfPreview.imageUrl) {
+    throw new Error(`PDF preview/OCR render failed: ${pdfPreview.error ?? 'no image'}`)
+  }
+  console.log('PDF preview with canvas OK')
+
+  const transcription = await page.evaluate(() =>
+    window.api.transcribe(new Uint8Array([1, 2, 3, 4]).buffer, 'audio/webm', 'ru')
+  )
+  if (!transcription.ok || !transcription.text?.includes('тестовая речь')) {
+    throw new Error(`Transcription failed: ${transcription.error ?? transcription.text}`)
+  }
+  console.log('voice transcription IPC OK')
+
+  // Chat actions: pin, search, export, regenerate.
+  const conversation = await page.evaluate(async () => {
+    const list = await window.api.listConversations()
+    return list[0]
+  })
+  if (!conversation) throw new Error('Conversation not found')
+
+  const pinned = await page.evaluate(
+    (id) => window.api.pinConversation(id, true),
+    conversation.id
+  )
+  if (!pinned?.pinned) throw new Error('Pin conversation failed')
+
+  const found = await page.evaluate(
+    (query) => window.api.searchConversations(query),
+    'PDF'
+  )
+  if (!found.some((item) => item.id === conversation.id)) {
+    throw new Error('Search conversations failed')
+  }
+  console.log('pin/search OK')
+
+  const exported = await page.evaluate(
+    (id) => window.api.exportConversation(id, 'docx'),
+    conversation.id
+  )
+  if (!exported.ok || !exported.file || !fs.existsSync(exported.file.path)) {
+    throw new Error(`Export conversation failed: ${exported.error}`)
+  }
+  console.log('chat export OK:', exported.file.name)
+
   // Читаем созданный PDF обратно: проверяет распаковку PDF-движка внутри asar.
   await page.fill('.composer-input', 'Прочитай PDF и скажи, что внутри')
   await page.click('.send-button')
@@ -202,6 +250,75 @@ try {
   const image = imageConversation?.messages[0]?.attachments?.[0]
   if (!image?.width || !image?.height) throw new Error('Размеры картинки не определились')
   console.log('image attachment OK:', image.width, 'x', image.height)
+
+  const screenshot = await page.evaluate(
+    (conversationId) => window.api.captureScreen(conversationId),
+    imageTest.conversationId
+  )
+  if (!screenshot.added) {
+    throw new Error(`Screen capture failed: ${screenshot.error ?? 'no attachment'}`)
+  }
+  console.log('screen capture OK:', screenshot.added.name)
+
+  // Agent can edit plugins and MCP servers.
+  await page.fill('.composer-input', 'Установи плагин погоды')
+  await page.click('.send-button')
+  await page.waitForFunction(
+    () => document.body.innerText.includes('Плагин погоды установлен'),
+    null,
+    { timeout: 90_000 }
+  )
+  const pluginStatuses = await page.evaluate(() => window.api.getPluginStatus())
+  const weather = pluginStatuses.find((status) => status.id === 'weather')
+  if (!weather?.installed || !weather?.connected) {
+    throw new Error('Agent did not install the weather plugin')
+  }
+  console.log('agent plugin install OK')
+
+  await page.fill('.composer-input', 'Добавь MCP сервер')
+  await page.click('.send-button')
+  await page.waitForFunction(
+    () => document.body.innerText.includes('MCP-сервер добавлен'),
+    null,
+    { timeout: 90_000 }
+  )
+  const settingsAfterMcp = await page.evaluate(() => window.api.getSettings())
+  if (!settingsAfterMcp.mcpServers.some((server) => server.name === 'Test MCP')) {
+    throw new Error('Agent did not add the MCP server')
+  }
+  console.log('agent MCP edit OK')
+
+  const regenTarget = await page.evaluate(async () => {
+    const list = await window.api.listConversations()
+    return list[0]
+  })
+  const beforeRegen = await page.evaluate(
+    (id) => window.api.getConversation(id),
+    regenTarget.id
+  )
+  const userBefore = beforeRegen.messages.filter((message) => message.role === 'user').length
+  const regenResult = await page.evaluate(
+    (id) => window.api.regenerate(id),
+    regenTarget.id
+  )
+  if (!regenResult.ok) throw new Error(`Regenerate failed: ${regenResult.error}`)
+  await page.waitForFunction(
+    async (id) => {
+      const conv = await window.api.getConversation(id)
+      const assistants = conv?.messages.filter((message) => message.role === 'assistant') ?? []
+      return assistants.length > 0
+    },
+    regenTarget.id,
+    { timeout: 90_000 }
+  )
+  const afterRegen = await page.evaluate(
+    (id) => window.api.getConversation(id),
+    regenTarget.id
+  )
+  if (afterRegen.messages.filter((message) => message.role === 'user').length !== userBefore) {
+    throw new Error('Regenerate duplicated the user message')
+  }
+  console.log('regenerate OK')
 
   // Проверяем, что ключи поиска шифруются на диске и расшифровываются обратно.
   await page.evaluate(async () => {

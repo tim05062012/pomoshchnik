@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { registerIpc } from './ipc'
 import { getSettings } from './settings'
 import { mcpManager } from './mcp'
+import { pluginManager } from './plugins/manager'
 import { initUpdater, isInstallingUpdate } from './updater'
 
 app.setName('pomoshchnik')
@@ -139,8 +140,15 @@ if (!gotLock) {
   app.whenReady().then(() => {
     installMenu()
 
-    session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
-      callback(false)
+    session.defaultSession.setPermissionRequestHandler(
+      (webContents, permission, callback) => {
+        const url = webContents.getURL()
+        const trusted = url.startsWith('file:') || url.includes('localhost:5173')
+        callback(permission === 'media' && trusted)
+      }
+    )
+    session.defaultSession.setPermissionCheckHandler((_webContents, permission) => {
+      return permission === 'media'
     })
 
     registerIpc()
@@ -150,6 +158,9 @@ if (!gotLock) {
     const settings = getSettings()
     void mcpManager.sync(settings.mcpServers).catch((error) => {
       console.error('Не удалось подключить MCP-серверы:', error)
+    })
+    void pluginManager.sync(settings.plugins).catch((error) => {
+      console.error('Не удалось запустить плагины:', error)
     })
 
     app.on('activate', () => {
@@ -170,7 +181,7 @@ if (!gotLock) {
       app.quit()
     }
     const timer = setTimeout(finish, 2500)
-    void mcpManager.closeAll().finally(() => {
+    void Promise.allSettled([mcpManager.closeAll(), pluginManager.closeAll()]).finally(() => {
       clearTimeout(timer)
       finish()
     })

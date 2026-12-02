@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { PanelLeft, Settings as SettingsIcon, Sparkles, UploadCloud } from 'lucide-react'
+import {
+  Download,
+  FolderOpen,
+  LayoutTemplate,
+  Settings as SettingsIcon,
+  Sparkles,
+  UploadCloud
+} from 'lucide-react'
+import { translate } from '../../shared/i18n'
 import type {
   AgentEventEnvelope,
   AppSettings,
@@ -8,6 +16,7 @@ import type {
   Conversation,
   ConversationMeta,
   McpServerStatus,
+  PluginStatus,
   SendMessagePayload,
   ToolCallView,
   UiSettings,
@@ -15,11 +24,14 @@ import type {
 } from '../../shared/types'
 import { Composer } from './components/Composer'
 import { EmptyState } from './components/EmptyState'
+import { FilesModal } from './components/FilesModal'
+import { I18nProvider } from './i18n'
 import { Logo } from './components/Logo'
 import { MessageBubble } from './components/MessageBubble'
 import { Onboarding } from './components/Onboarding'
 import { SettingsModal } from './components/SettingsModal'
 import { Sidebar } from './components/Sidebar'
+import { TemplatesModal } from './components/TemplatesModal'
 import { Toast, type ToastKind } from './components/Toast'
 import { UpdateBanner } from './components/UpdateBanner'
 import { errorText } from './utils'
@@ -35,21 +47,29 @@ interface StreamState {
 function applyUi(ui: UiSettings): void {
   document.documentElement.dataset.theme = ui.theme
   document.documentElement.dataset.font = ui.fontSize
+  document.documentElement.lang = ui.locale
 }
 
 export default function App(): React.JSX.Element {
   const [settings, setSettings] = useState<AppSettings | null>(null)
   const [conversations, setConversations] = useState<ConversationMeta[]>([])
+  const [searchResults, setSearchResults] = useState<ConversationMeta[] | null>(null)
+  const [searchQuery, setSearchQuery] = useState('')
   const [currentId, setCurrentId] = useState<string | null>(null)
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [streams, setStreams] = useState<Record<string, StreamState>>({})
   const [attachments, setAttachments] = useState<AttachmentRef[]>([])
   const [draft, setDraft] = useState('')
+  const [researchMode, setResearchMode] = useState(false)
   const [mcpStatuses, setMcpStatuses] = useState<McpServerStatus[]>([])
+  const [pluginStatuses, setPluginStatuses] = useState<PluginStatus[]>([])
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({ state: 'idle' })
   const [dismissedUpdate, setDismissedUpdate] = useState<string | null>(null)
   const [showOnboarding, setShowOnboarding] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
+  const [showTemplates, setShowTemplates] = useState(false)
+  const [showFiles, setShowFiles] = useState(false)
+  const [exportOpen, setExportOpen] = useState(false)
   const [toast, setToast] = useState<{ message: string; kind: ToastKind } | null>(null)
   const [dragging, setDragging] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -60,9 +80,27 @@ export default function App(): React.JSX.Element {
   const bottomRef = useRef<HTMLDivElement>(null)
   const stickToBottom = useRef(true)
 
+  const locale = settings?.ui.locale ?? 'ru'
+  const t = useCallback(
+    (text: string, vars?: Record<string, string | number>) => translate(locale, text, vars),
+    [locale]
+  )
+
   useEffect(() => {
     currentIdRef.current = currentId
   }, [currentId])
+
+  useEffect(() => {
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.getVoices()
+      const warmUp = (): void => {
+        window.speechSynthesis.getVoices()
+      }
+      window.speechSynthesis.addEventListener?.('voiceschanged', warmUp)
+      return () => window.speechSynthesis.removeEventListener?.('voiceschanged', warmUp)
+    }
+    return undefined
+  }, [])
 
   const notify = useCallback((message: string, kind: ToastKind = 'info') => {
     setToast({ message, kind })
@@ -72,7 +110,7 @@ export default function App(): React.JSX.Element {
     try {
       setConversations(await window.api.listConversations())
     } catch {
-      // тихо: список обновится при следующем действии
+      // ignore
     }
   }, [])
 
@@ -97,7 +135,7 @@ export default function App(): React.JSX.Element {
               text: '',
               reasoning: '',
               toolCalls: [],
-              status: 'Думаю…',
+              status: '',
               startedAt: Date.now()
             }
           }))
@@ -171,7 +209,10 @@ export default function App(): React.JSX.Element {
           })
           setConversations((prev) => {
             const rest = prev.filter((item) => item.id !== event.conversation.id)
-            return [event.conversation, ...rest].sort((a, b) => b.updatedAt - a.updatedAt)
+            return [event.conversation, ...rest].sort((a, b) => {
+              if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
+              return b.updatedAt - a.updatedAt
+            })
           })
           if (currentIdRef.current === conversationId) {
             void loadConversation(conversationId)
@@ -183,7 +224,7 @@ export default function App(): React.JSX.Element {
             delete next[conversationId]
             return next
           })
-          notify('Остановлено', 'info')
+          notify(t('Остановлено'), 'info')
           if (currentIdRef.current === conversationId) {
             void loadConversation(conversationId)
             void refreshList()
@@ -200,7 +241,7 @@ export default function App(): React.JSX.Element {
         void refreshList()
       }
     },
-    [loadConversation, notify, refreshList]
+    [loadConversation, notify, refreshList, t]
   )
 
   useEffect(() => {
@@ -208,16 +249,20 @@ export default function App(): React.JSX.Element {
 
     const load = async (): Promise<void> => {
       try {
-        const [appSettings, list, statuses] = await Promise.all([
+        const [appSettings, list, statuses, plugins, updates] = await Promise.all([
           window.api.getSettings(),
           window.api.listConversations(),
-          window.api.getMcpStatus()
+          window.api.getMcpStatus(),
+          window.api.getPluginStatus(),
+          window.api.getUpdateStatus()
         ])
         if (!alive) return
         setSettings(appSettings)
         applyUi(appSettings.ui)
         setConversations(list)
         setMcpStatuses(statuses)
+        setPluginStatuses(plugins)
+        setUpdateStatus(updates)
         setShowOnboarding(!appSettings.onboardingDone)
         if (appSettings.onboardingDone && !appSettings.provider.apiKey) {
           setShowSettings(true)
@@ -232,36 +277,40 @@ export default function App(): React.JSX.Element {
     void load()
     const offAgent = window.api.onAgentEvent(handleAgentEvent)
     const offMcp = window.api.onMcpStatus(setMcpStatuses)
+    const offPlugins = window.api.onPluginsStatus(setPluginStatuses)
     const offUpdate = window.api.onUpdateStatus((status) => {
       setUpdateStatus(status)
       setDismissedUpdate(null)
     })
-    void window.api.getUpdateStatus().then(setUpdateStatus)
 
     return () => {
       alive = false
       offAgent()
       offMcp()
+      offPlugins()
       offUpdate()
     }
   }, [handleAgentEvent])
+
+  useEffect(() => {
+    if (!searchQuery.trim()) {
+      setSearchResults(null)
+      return
+    }
+    const timer = window.setTimeout(() => {
+      window.api
+        .searchConversations(searchQuery)
+        .then(setSearchResults)
+        .catch(() => setSearchResults([]))
+    }, 220)
+    return () => window.clearTimeout(timer)
+  }, [searchQuery])
 
   useEffect(() => {
     if (stickToBottom.current) {
       bottomRef.current?.scrollIntoView({ block: 'end' })
     }
   }, [messages, streams, currentId])
-
-  useEffect(() => {
-    const element = scrollRef.current
-    if (!element) return
-    const onScroll = (): void => {
-      stickToBottom.current =
-        element.scrollHeight - element.scrollTop - element.clientHeight < 140
-    }
-    element.addEventListener('scroll', onScroll, { passive: true })
-    return () => element.removeEventListener('scroll', onScroll)
-  }, [loading])
 
   const ensureConversation = async (): Promise<string> => {
     if (currentIdRef.current) return currentIdRef.current
@@ -296,9 +345,7 @@ export default function App(): React.JSX.Element {
     try {
       const conversationId = await ensureConversation()
       const result = await window.api.pickFiles(conversationId)
-      if (result.errors.length) {
-        notify(result.errors.join(' '), 'error')
-      }
+      if (result.errors.length) notify(result.errors.join(' '), 'error')
       if (result.added.length) {
         setAttachments((prev) => [...prev, ...result.added].slice(0, 10))
       }
@@ -321,6 +368,34 @@ export default function App(): React.JSX.Element {
     }
   }
 
+  const pasteImage = async (file: File): Promise<void> => {
+    try {
+      const conversationId = await ensureConversation()
+      const buffer = await file.arrayBuffer()
+      const result = await window.api.addFileBuffer(
+        conversationId,
+        buffer,
+        file.name || 'Pasted image.png',
+        file.type
+      )
+      if (result.added) setAttachments((prev) => [...prev, result.added!].slice(0, 10))
+      else if (result.error) notify(result.error, 'error')
+    } catch (error) {
+      notify(errorText(error), 'error')
+    }
+  }
+
+  const takeScreenshot = async (): Promise<void> => {
+    try {
+      const conversationId = await ensureConversation()
+      const result = await window.api.captureScreen(conversationId)
+      if (result.added) setAttachments((prev) => [...prev, result.added!].slice(0, 10))
+      else if (result.error) notify(result.error, 'error')
+    } catch (error) {
+      notify(errorText(error), 'error')
+    }
+  }
+
   const handleSend = async (text: string): Promise<boolean> => {
     try {
       const conversationId = await ensureConversation()
@@ -330,7 +405,8 @@ export default function App(): React.JSX.Element {
         role: 'user',
         content: text,
         createdAt: Date.now(),
-        attachments: pendingAttachments.length ? pendingAttachments : undefined
+        attachments: pendingAttachments.length ? pendingAttachments : undefined,
+        research: researchMode
       }
       setMessages((prev) => [...prev, optimistic])
       setAttachments([])
@@ -342,7 +418,7 @@ export default function App(): React.JSX.Element {
           text: '',
           reasoning: '',
           toolCalls: [],
-          status: 'Читаю файлы…',
+          status: '',
           startedAt: Date.now()
         }
       }))
@@ -350,7 +426,8 @@ export default function App(): React.JSX.Element {
       const payload: SendMessagePayload = {
         conversationId,
         text,
-        attachments: pendingAttachments
+        attachments: pendingAttachments,
+        research: researchMode
       }
       const result = await window.api.sendMessage(payload)
       if (!result.ok) {
@@ -361,7 +438,7 @@ export default function App(): React.JSX.Element {
         })
         setMessages((prev) => prev.filter((message) => message.id !== optimistic.id))
         setAttachments(pendingAttachments)
-        notify(result.error ?? 'Не удалось отправить сообщение', 'error')
+        notify(result.error ?? t('Не удалось отправить сообщение'), 'error')
         return false
       }
       return true
@@ -375,23 +452,97 @@ export default function App(): React.JSX.Element {
     if (currentIdRef.current) void window.api.abort(currentIdRef.current)
   }
 
-  const installUpdateNow = async (): Promise<void> => {
-    const started = await window.api.installUpdate()
-    if (!started) notify('Не удалось запустить установку обновления', 'error')
+  const regenerate = async (): Promise<void> => {
+    const id = currentIdRef.current
+    if (!id || streams[id]) return
+    setStreams((prev) => ({
+      ...prev,
+      [id]: { text: '', reasoning: '', toolCalls: [], status: '', startedAt: Date.now() }
+    }))
+    const result = await window.api.regenerate(id)
+    if (!result.ok) {
+      setStreams((prev) => {
+        const next = { ...prev }
+        delete next[id]
+        return next
+      })
+      notify(result.error ?? t('Не удалось отправить сообщение'), 'error')
+    }
   }
 
-  const updateBannerVisible =
-    ['available', 'downloading', 'downloaded'].includes(updateStatus.state) &&
-    dismissedUpdate !== (updateStatus.version ?? updateStatus.state)
+  const editLastMessage = async (message: ChatMessage): Promise<void> => {
+    const id = currentIdRef.current
+    if (!id) return
+    const result = await window.api.rewindConversation(id, message.id)
+    if (!result.ok || !result.conversation) {
+      notify(result.error ?? t('Не удалось отправить сообщение'), 'error')
+      return
+    }
+    setMessages(result.conversation.messages)
+    setDraft(message.content)
+    setAttachments(message.attachments ?? [])
+    setResearchMode(Boolean(message.research))
+    stickToBottom.current = true
+    window.setTimeout(
+      () => document.querySelector<HTMLTextAreaElement>('.composer-input')?.focus(),
+      0
+    )
+  }
+
+  const exportChat = async (format: 'docx' | 'pdf'): Promise<void> => {
+    const id = currentIdRef.current
+    setExportOpen(false)
+    if (!id) {
+      notify(t('Сначала выберите беседу'), 'info')
+      return
+    }
+    const result = await window.api.exportConversation(id, format)
+    if (result.ok && result.file) {
+      notify(t('Чат экспортирован: «{name}»', { name: result.file.name }), 'success')
+    } else {
+      notify(
+        t('Не удалось экспортировать чат: {error}', {
+          error: result.error ?? t('Неизвестная ошибка')
+        }),
+        'error'
+      )
+    }
+  }
+
+  const installUpdateNow = async (): Promise<void> => {
+    const started = await window.api.installUpdate()
+    if (!started) notify(t('Не удалось запустить установку обновления'), 'error')
+  }
+
+  const pinConversation = async (id: string, pinned: boolean): Promise<void> => {
+    const meta = await window.api.pinConversation(id, pinned)
+    if (!meta) return
+    setConversations((prev) =>
+      prev
+        .map((item) => (item.id === id ? meta : item))
+        .sort((a, b) => {
+          if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
+          return b.updatedAt - a.updatedAt
+        })
+    )
+    if (searchResults) {
+      setSearchResults((prev) =>
+        prev?.map((item) => (item.id === id ? meta : item)) ?? null
+      )
+    }
+  }
 
   const deleteConversation = async (id: string): Promise<void> => {
     const meta = conversations.find((item) => item.id === id)
-    const title = meta?.title ?? 'эту беседу'
-    if (!window.confirm(`Удалить «${title}»? Это действие нельзя отменить.`)) return
+    const title = meta?.title ?? t('эту беседу')
+    if (!window.confirm(t('Удалить «{title}»? Это действие нельзя отменить.', { title }))) {
+      return
+    }
     void window.api.abort(id)
     try {
       await window.api.deleteConversation(id)
       setConversations((prev) => prev.filter((item) => item.id !== id))
+      setSearchResults((prev) => prev?.filter((item) => item.id !== id) ?? null)
       setStreams((prev) => {
         const next = { ...prev }
         delete next[id]
@@ -420,15 +571,16 @@ export default function App(): React.JSX.Element {
 
   const currentStream = currentId ? streams[currentId] : undefined
   const streaming = Boolean(currentStream)
-  const currentMeta = conversations.find((item) => item.id === currentId)
+  const currentMeta = (searchResults ?? conversations).find((item) => item.id === currentId)
   const mcpConnected = mcpStatuses.filter((status) => status.connected).length
+  const visibleConversations = searchQuery ? searchResults ?? [] : conversations
 
   if (loading) {
     return (
       <div className="splash">
         <Logo size={64} />
-        <div className="splash-title">Помощник</div>
-        <div className="splash-sub">Загружаю настройки…</div>
+        <div className="splash-title">{t('Помощник')}</div>
+        <div className="splash-sub">{t('Загружаю настройки…')}</div>
       </div>
     )
   }
@@ -437,7 +589,7 @@ export default function App(): React.JSX.Element {
     return (
       <div className="splash">
         <Logo size={56} />
-        <div className="splash-title">Не удалось запуститься</div>
+        <div className="splash-title">{t('Не удалось запуститься')}</div>
         <div className="splash-sub">{sessionError}</div>
       </div>
     )
@@ -449,166 +601,266 @@ export default function App(): React.JSX.Element {
         role: 'assistant',
         content: currentStream.text,
         createdAt: currentStream.startedAt,
-        toolCalls: currentStream.toolCalls.length ? currentStream.toolCalls : undefined
+        toolCalls: currentStream.toolCalls.length ? currentStream.toolCalls : undefined,
+        research: researchMode
       }
     : null
 
+  const lastAssistantIndex = messages.map((m) => m.role).lastIndexOf('assistant')
+  const lastUserIndex = messages.map((m) => m.role).lastIndexOf('user')
+  const updateBannerVisible =
+    ['available', 'downloading', 'downloaded'].includes(updateStatus.state) &&
+    dismissedUpdate !== (updateStatus.version ?? updateStatus.state)
+
   return (
-    <div
-      className="app"
-      onDragOver={(event) => {
-        if (event.dataTransfer.types.includes('Files')) {
+    <I18nProvider locale={locale}>
+      <div
+        className="app"
+        onDragOver={(event) => {
+          if (event.dataTransfer.types.includes('Files')) {
+            event.preventDefault()
+            setDragging(true)
+          }
+        }}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node)) {
+            setDragging(false)
+          }
+        }}
+        onDrop={(event) => {
           event.preventDefault()
-          setDragging(true)
-        }
-      }}
-      onDragLeave={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node)) {
           setDragging(false)
-        }
-      }}
-      onDrop={(event) => {
-        event.preventDefault()
-        setDragging(false)
-        const files = Array.from(event.dataTransfer.files)
-        const paths = files
-          .map((file) => window.api.getPathForFile(file))
-          .filter((value): value is string => Boolean(value))
-        void addDroppedFiles(paths)
-      }}
-    >
-      <Sidebar
-        conversations={conversations}
-        currentId={currentId}
-        onSelect={selectConversation}
-        onNew={newChat}
-        onDelete={(id) => void deleteConversation(id)}
-        onSettings={() => setShowSettings(true)}
-        mcpConnected={mcpConnected}
-      />
+          const files = Array.from(event.dataTransfer.files)
+          const paths = files
+            .map((file) => window.api.getPathForFile(file))
+            .filter((value): value is string => Boolean(value))
+          void addDroppedFiles(paths)
+        }}
+      >
+        <Sidebar
+          conversations={visibleConversations}
+          currentId={currentId}
+          query={searchQuery}
+          onQueryChange={setSearchQuery}
+          onSelect={selectConversation}
+          onNew={newChat}
+          onDelete={(id) => void deleteConversation(id)}
+          onPin={(id, pinned) => void pinConversation(id, pinned)}
+          onSettings={() => setShowSettings(true)}
+          onTemplates={() => setShowTemplates(true)}
+          onFiles={() => setShowFiles(true)}
+          mcpConnected={mcpConnected}
+        />
 
-      <main className="main">
-        <header className="topbar">
-          <div className="topbar-title">
-            <span className="topbar-kicker">
-              <Sparkles size={14} /> {settings?.provider.presetId === 'custom' ? 'Свой API' : 'ИИ-помощник'}
-            </span>
-            <h2>{currentMeta?.title ?? 'Новый чат'}</h2>
-          </div>
-          <div className="topbar-actions">
-            <button type="button" className="model-chip" onClick={() => setShowSettings(true)}>
-              <Sparkles size={15} />
-              <span>{settings?.provider.model || 'Модель не выбрана'}</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-icon btn-ghost topbar-settings"
-              title="Настройки"
-              onClick={() => setShowSettings(true)}
-            >
-              <SettingsIcon size={19} />
-            </button>
-          </div>
-        </header>
+        <main className="main">
+          <header className="topbar">
+            <div className="topbar-title">
+              <span className="topbar-kicker">
+                <Sparkles size={14} /> {t('ИИ-помощник')}
+              </span>
+              <h2>{currentMeta?.title ?? t('Новый чат')}</h2>
+            </div>
+            <div className="topbar-actions">
+              <button type="button" className="model-chip" onClick={() => setShowSettings(true)}>
+                <Sparkles size={15} />
+                <span>{settings?.provider.model || t('Модель не выбрана')}</span>
+              </button>
+              <div className="export-wrap">
+                <button
+                  type="button"
+                  className="btn btn-icon btn-ghost"
+                  title={t('Экспортировать чат')}
+                  onClick={() => setExportOpen((value) => !value)}
+                >
+                  <Download size={18} />
+                </button>
+                {exportOpen ? (
+                  <div className="menu-popover">
+                    <button type="button" onClick={() => void exportChat('docx')}>
+                      {t('Экспорт в Word')}
+                    </button>
+                    <button type="button" onClick={() => void exportChat('pdf')}>
+                      {t('Экспорт в PDF')}
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                className="btn btn-icon btn-ghost"
+                title={t('Шаблоны')}
+                onClick={() => setShowTemplates(true)}
+              >
+                <LayoutTemplate size={18} />
+              </button>
+              <button
+                type="button"
+                className="btn btn-icon btn-ghost"
+                title={t('Файлы')}
+                onClick={() => setShowFiles(true)}
+              >
+                <FolderOpen size={18} />
+              </button>
+              <button
+                type="button"
+                className="btn btn-icon btn-ghost topbar-settings"
+                title={t('Настройки')}
+                onClick={() => setShowSettings(true)}
+              >
+                <SettingsIcon size={19} />
+              </button>
+            </div>
+          </header>
 
-        {updateBannerVisible ? (
-          <UpdateBanner
-            status={updateStatus}
-            onInstall={() => void installUpdateNow()}
-            onDismiss={() => setDismissedUpdate(updateStatus.version ?? updateStatus.state)}
+          {updateBannerVisible ? (
+            <UpdateBanner
+              status={updateStatus}
+              onInstall={() => void installUpdateNow()}
+              onDismiss={() => setDismissedUpdate(updateStatus.version ?? updateStatus.state)}
+            />
+          ) : null}
+
+          <div className="chat-scroll" ref={scrollRef}>
+            <div className="chat-inner">
+              {messages.length === 0 && !streamMessage ? (
+                <EmptyState
+                  onSuggestion={(text) => {
+                    setDraft(text)
+                    window.setTimeout(
+                      () => document.querySelector<HTMLTextAreaElement>('.composer-input')?.focus(),
+                      0
+                    )
+                  }}
+                  onAttach={() => void attachFiles()}
+                />
+              ) : (
+                messages.map((message, index) => (
+                  <MessageBubble
+                    key={message.id}
+                    message={message}
+                    onNotify={notify}
+                    isLast={
+                      message.role === 'assistant'
+                        ? index === lastAssistantIndex
+                        : index === lastUserIndex
+                    }
+                    onRegenerate={
+                      message.role === 'assistant' && index === lastAssistantIndex && !streaming
+                        ? () => void regenerate()
+                        : undefined
+                    }
+                    onEdit={
+                      message.role === 'user' && index === lastUserIndex && !streaming
+                        ? () => void editLastMessage(message)
+                        : undefined
+                    }
+                  />
+                ))
+              )}
+
+              {streamMessage ? (
+                <MessageBubble
+                  message={streamMessage}
+                  streaming
+                  status={currentStream?.status}
+                  onNotify={notify}
+                />
+              ) : null}
+
+              <div ref={bottomRef} />
+            </div>
+          </div>
+
+          <div className="composer-area">
+            <Composer
+              text={draft}
+              onTextChange={setDraft}
+              attachments={attachments}
+              onAttach={attachFiles}
+              onRemove={(id) =>
+                setAttachments((prev) => prev.filter((attachment) => attachment.id !== id))
+              }
+              onSend={handleSend}
+              onStop={stop}
+              onScreenshot={takeScreenshot}
+              onPasteImage={pasteImage}
+              onNotify={notify}
+              streaming={streaming}
+              disabled={!settings}
+              research={researchMode}
+              onResearchChange={setResearchMode}
+              voiceLanguage={settings?.voice.language ?? 'auto'}
+            />
+          </div>
+        </main>
+
+        {showOnboarding && settings ? (
+          <Onboarding
+            settings={settings}
+            onDone={handleOnboardingDone}
+            onLocaleChange={(next) => {
+              const nextSettings = {
+                ...settings,
+                ui: { ...settings.ui, locale: next }
+              }
+              setSettings(nextSettings)
+              applyUi(nextSettings.ui)
+            }}
           />
         ) : null}
 
-        <div className="chat-scroll" ref={scrollRef}>
-          <div className="chat-inner">
-            {messages.length === 0 && !streamMessage ? (
-              <EmptyState
-                onSuggestion={(text) => {
-                  setDraft(text)
-                  window.setTimeout(
-                    () => document.querySelector<HTMLTextAreaElement>('.composer-input')?.focus(),
-                    0
-                  )
-                }}
-                onAttach={() => void attachFiles()}
-              />
-            ) : (
-              messages.map((message) => (
-                <MessageBubble key={message.id} message={message} onNotify={notify} />
-              ))
-            )}
-
-            {streamMessage ? (
-              <MessageBubble
-                message={streamMessage}
-                streaming
-                status={currentStream?.status}
-                onNotify={notify}
-              />
-            ) : null}
-
-            <div ref={bottomRef} />
-          </div>
-        </div>
-
-        <div className="composer-area">
-          <Composer
-            text={draft}
-            onTextChange={setDraft}
-            attachments={attachments}
-            onAttach={attachFiles}
-            onRemove={(id) =>
-              setAttachments((prev) => prev.filter((attachment) => attachment.id !== id))
-            }
-            onSend={handleSend}
-            onStop={stop}
-            streaming={streaming}
-            disabled={!settings}
+        {showSettings && settings ? (
+          <SettingsModal
+            settings={settings}
+            mcpStatuses={mcpStatuses}
+            pluginStatuses={pluginStatuses}
+            updateStatus={updateStatus}
+            onCheckUpdates={async () => {
+              const next = await window.api.checkForUpdates()
+              setUpdateStatus(next)
+              return next
+            }}
+            onInstallUpdate={async () => {
+              const ok = await window.api.installUpdate()
+              if (!ok) notify(t('Не удалось запустить установку обновления'), 'error')
+              return ok
+            }}
+            onClose={() => setShowSettings(false)}
+            onSaved={handleSettingsSaved}
+            notify={notify}
           />
-        </div>
-      </main>
+        ) : null}
 
-      {showOnboarding && settings ? (
-        <Onboarding settings={settings} onDone={handleOnboardingDone} />
-      ) : null}
+        {showTemplates ? (
+          <TemplatesModal
+            onClose={() => setShowTemplates(false)}
+            onPick={(prompt) => {
+              setDraft(prompt)
+              window.setTimeout(
+                () => document.querySelector<HTMLTextAreaElement>('.composer-input')?.focus(),
+                0
+              )
+            }}
+          />
+        ) : null}
 
-      {showSettings && settings ? (
-        <SettingsModal
-          settings={settings}
-          mcpStatuses={mcpStatuses}
-          updateStatus={updateStatus}
-          onCheckUpdates={async () => {
-            const next = await window.api.checkForUpdates()
-            setUpdateStatus(next)
-            return next
-          }}
-          onInstallUpdate={async () => {
-            const ok = await window.api.installUpdate()
-            if (!ok) notify('Не удалось запустить установку обновления', 'error')
-            return ok
-          }}
-          onClose={() => setShowSettings(false)}
-          onSaved={handleSettingsSaved}
-          notify={notify}
-        />
-      ) : null}
+        {showFiles ? (
+          <FilesModal onClose={() => setShowFiles(false)} notify={notify} />
+        ) : null}
 
-      {toast ? (
-        <Toast
-          message={toast.message}
-          kind={toast.kind}
-          onClose={() => setToast(null)}
-        />
-      ) : null}
+        {toast ? (
+          <Toast message={toast.message} kind={toast.kind} onClose={() => setToast(null)} />
+        ) : null}
 
-      {dragging ? (
-        <div className="drop-overlay">
-          <div className="drop-card">
-            <UploadCloud size={38} />
-            <div>Отпустите файлы — прикреплю их к сообщению</div>
+        {dragging ? (
+          <div className="drop-overlay">
+            <div className="drop-card">
+              <UploadCloud size={38} />
+              <div>{t('Отпустите файлы — прикреплю их к сообщению')}</div>
+            </div>
           </div>
-        </div>
-      ) : null}
-    </div>
+        ) : null}
+      </div>
+    </I18nProvider>
   )
 }

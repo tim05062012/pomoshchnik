@@ -5,15 +5,24 @@ import { isInside } from '../paths'
 import { conversationAttachmentsDir } from '../paths'
 import {
   getConversation,
-  appendMessage
+  appendMessage,
+  removeLastAssistant
 } from '../store'
 import { getSettings } from '../settings'
 import { mcpManager } from '../mcp'
 import { fsTools } from '../tools/fs'
-import { webTools } from '../tools/web'
+import { searchWeb, webTools } from '../tools/web'
 import { docTools } from '../tools/docs'
 import { pdfTools } from '../tools/pdf'
-import { extractAttachment, imageDataUrl, formatBytes } from '../tools/extract'
+import { manageTools } from '../tools/manage'
+import { pluginManager } from '../plugins/manager'
+import { localizeToolSummary, translate } from '../../shared/i18n'
+import {
+  extractAttachment,
+  imageDataUrl,
+  renderPdfPages,
+  formatBytes
+} from '../tools/extract'
 import { makeCallView } from '../tools/types'
 import type { ToolDefinition, ToolContext, ToolOutcome } from '../tools/types'
 import { buildSystemPrompt } from './system-prompt'
@@ -34,7 +43,10 @@ const TOOL_RESULT_LIMIT = 60_000
 const TOOL_TIMEOUT = 180_000
 
 const builtinTools = new Map<string, ToolDefinition>(
-  [...fsTools, ...webTools, ...docTools, ...pdfTools].map((tool) => [tool.name, tool])
+  [...fsTools, ...webTools, ...docTools, ...pdfTools, ...manageTools].map((tool) => [
+    tool.name,
+    tool
+  ])
 )
 
 const activeRuns = new Map<string, AbortController>()
@@ -55,24 +67,34 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promi
   })
 }
 
-function labelFor(name: string, args: Record<string, unknown>): string {
+function labelFor(
+  name: string,
+  args: Record<string, unknown>,
+  locale: 'ru' | 'en'
+): string {
   const definition = builtinTools.get(name)
   if (definition) {
     try {
-      return definition.label(args)
+      return definition.label(args, locale)
     } catch {
       return definition.name
     }
   }
+  const pluginLabel = pluginManager.labelFor(name, locale)
+  if (pluginLabel) return pluginLabel
   const mcpTool = mcpManager.listTools().find((tool) => tool.exposedName === name)
-  if (mcpTool) return `MCP «${mcpTool.serverName}»: ${mcpTool.originalName}`
+  if (mcpTool) {
+    return locale === 'en'
+      ? `MCP: ${mcpTool.serverName}: ${mcpTool.originalName}`
+      : `MCP «${mcpTool.serverName}»: ${mcpTool.originalName}`
+  }
   return name
 }
 
-function buildHistory(
+async function buildHistory(
   messages: ChatMessage[],
   currentUserMessageId: string
-): Array<Record<string, unknown>> {
+): Promise<Array<Record<string, unknown>>> {
   const selected: ChatMessage[] = []
   let used = 0
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -121,6 +143,25 @@ function buildHistory(
           `[Прикреплён файл «${attachment.name}», но прочитать его не удалось: ${attachment.error}]`
         )
         continue
+      }
+
+      // Скан PDF без текстового слоя: рендерим страницы и передаём их vision-модели.
+      if (
+        isCurrent &&
+        attachment.kind === 'pdf' &&
+        (attachment.extractedText ?? '').length < 300 &&
+        imageParts.length < 4
+      ) {
+        const pages = await renderPdfPages(attachment.path, 2)
+        for (const page of pages) {
+          if (imageParts.length >= 4) break
+          imageParts.push({ type: 'image_url', image_url: { url: page } })
+        }
+        if (pages.length) {
+          textParts.push(
+            `[PDF «${attachment.name}»: ${pages.length} страниц переданы как изображения для распознавания]`
+          )
+        }
       }
 
       const text = (attachment.extractedText ?? '').slice(
@@ -179,6 +220,16 @@ function toolsForModel(): Array<Record<string, unknown>> {
       }
     })
   }
+  for (const binding of pluginManager.listTools()) {
+    tools.push({
+      type: 'function',
+      function: {
+        name: binding.exposedName,
+        description: binding.description.slice(0, 1500),
+        parameters: binding.inputSchema
+      }
+    })
+  }
   return tools
 }
 
@@ -203,6 +254,14 @@ async function executeTool(
     )
     return { ok: result.ok, summary: result.text, files: result.files }
   }
+  if (pluginManager.hasTool(name)) {
+    const result = await withTimeout(
+      pluginManager.callTool(name, args),
+      TOOL_TIMEOUT,
+      `Плагин «${name}» не ответил вовремя`
+    )
+    return { ok: result.ok, summary: result.text }
+  }
   return { ok: false, summary: `Инструмент «${name}» недоступен.` }
 }
 
@@ -210,7 +269,8 @@ async function prepareAttachments(
   conversationId: string,
   attachments: AttachmentRef[],
   emit: (event: AgentEvent) => void,
-  signal: AbortSignal
+  signal: AbortSignal,
+  locale: 'ru' | 'en'
 ): Promise<AttachmentRef[]> {
   const dir = conversationAttachmentsDir(conversationId)
   const prepared: AttachmentRef[] = []
@@ -221,7 +281,10 @@ async function prepareAttachments(
       prepared.push({ ...attachment, error: 'Файл не найден во вложениях беседы' })
       continue
     }
-    emit({ type: 'status', text: `Читаю «${attachment.name}»…` })
+    emit({
+      type: 'status',
+      text: translate(locale, 'Читаю «{name}»…', { name: attachment.name })
+    })
     const extracted = await extractAttachment(attachment)
     prepared.push(extracted)
   }
@@ -254,13 +317,16 @@ async function createStream(
 async function runAgent(
   payload: SendMessagePayload,
   emit: (event: AgentEvent) => void,
-  controller: AbortController
+  controller: AbortController,
+  options: { existingUserId?: string; research?: boolean } = {}
 ): Promise<void> {
   const { conversationId, text } = payload
   const signal = controller.signal
   const settings = getSettings()
   const provider = settings.provider
   const workspace = settings.workspace
+  const locale = settings.ui.locale
+  const research = Boolean(options.research ?? payload.research)
 
   let finalText = ''
   const allCalls: ToolCallView[] = []
@@ -283,25 +349,41 @@ async function runAgent(
 
   try {
     emit({ type: 'start' })
-    emit({ type: 'status', text: 'Читаю прикреплённые файлы…' })
-    const preparedAttachments = await prepareAttachments(
-      conversationId,
-      payload.attachments ?? [],
-      emit,
-      signal
-    )
+    let userMessage: ChatMessage
+    let preparedAttachments: AttachmentRef[] = []
 
-    if (signal.aborted) throw new Error('__aborted__')
-
-    const userMessage: ChatMessage = {
-      id: randomUUID(),
-      role: 'user',
-      content: text.trim(),
-      createdAt: Date.now(),
-      attachments: preparedAttachments.length ? preparedAttachments : undefined
+    if (options.existingUserId) {
+      const existingConversation = getConversation(conversationId)
+      const existing = existingConversation?.messages.find(
+        (message) => message.id === options.existingUserId
+      )
+      if (!existing) throw new Error('Беседа не найдена')
+      userMessage = existing
+      preparedAttachments = existing.attachments ?? []
+    } else {
+      emit({
+        type: 'status',
+        text: translate(locale, 'Читаю прикреплённые файлы…')
+      })
+      preparedAttachments = await prepareAttachments(
+        conversationId,
+        payload.attachments ?? [],
+        emit,
+        signal,
+        locale
+      )
+      if (signal.aborted) throw new Error('__aborted__')
+      userMessage = {
+        id: randomUUID(),
+        role: 'user',
+        content: text.trim(),
+        createdAt: Date.now(),
+        attachments: preparedAttachments.length ? preparedAttachments : undefined,
+        research: Boolean(payload.research)
+      }
+      const stored = appendMessage(conversationId, userMessage)
+      if (!stored) throw new Error('Беседа не найдена. Создайте новый чат.')
     }
-    const stored = appendMessage(conversationId, userMessage)
-    if (!stored) throw new Error('Беседа не найдена. Создайте новый чат.')
 
     const conversation = getConversation(conversationId)
     if (!conversation) throw new Error('Беседа не найдена')
@@ -318,19 +400,45 @@ async function runAgent(
     const client = createProviderClient(provider)
 
     const messages: Array<Record<string, unknown>> = [
-      { role: 'system', content: buildSystemPrompt(workspace) },
-      ...buildHistory(conversation.messages, userMessage.id)
+      {
+        role: 'system',
+        content: buildSystemPrompt(workspace, locale, research)
+      },
+      ...(await buildHistory(conversation.messages, userMessage.id))
     ]
+
+    if (research && text.trim()) {
+      emit({ type: 'status', text: translate(locale, 'Ищу источники…') })
+      try {
+        const search = await searchWeb(text.trim(), 6, settings.search)
+        const sources = search.results
+          .map(
+            (result, index) =>
+              `${index + 1}. ${result.title}\n${result.url}\n${result.snippet ?? ''}`
+          )
+          .join('\n\n')
+        messages.push({
+          role: 'system',
+          content:
+            locale === 'en'
+              ? `Preliminary search results (${search.engine}). Use them, open the most relevant links with open_url, verify facts and cite sources:\n\n${sources}`
+              : `Предварительные результаты поиска (${search.engine}). Используй их, открой самые релевантные ссылки через open_url, проверь факты и укажи источники:\n\n${sources}`
+        })
+      } catch {
+        // поиск не удался — модель попробует сама
+      }
+    }
 
     const tools = toolsForModel()
     const ctx: ToolContext = {
       workspace,
       conversationId,
       attachmentsDir: conversationAttachmentsDir(conversationId),
-      signal
+      signal,
+      locale
     }
 
-    emit({ type: 'status', text: 'Думаю…' })
+    emit({ type: 'status', text: translate(locale, 'Думаю…') })
 
     for (let step = 0; step < MAX_STEPS; step++) {
       if (signal.aborted) throw new Error('__aborted__')
@@ -434,7 +542,7 @@ async function runAgent(
           parseError = 'Не удалось разобрать аргументы инструмента как JSON'
         }
 
-        const label = labelFor(call.name, args)
+        const label = labelFor(call.name, args, locale)
         const view = makeCallView(call.id, call.name, label, args)
         emit({ type: 'tool-start', call: { ...view } })
 
@@ -455,10 +563,11 @@ async function runAgent(
         }
 
         view.status = outcome.ok ? 'done' : 'error'
+        const localizedSummary = localizeToolSummary(locale, outcome.summary)
         view.summary =
-          outcome.summary.length > 6000
-            ? outcome.summary.slice(0, 6000).trimEnd() + '…'
-            : outcome.summary
+          localizedSummary.length > 6000
+            ? localizedSummary.slice(0, 6000).trimEnd() + '…'
+            : localizedSummary
         view.details = outcome.details
         view.files = outcome.files
         view.finishedAt = Date.now()
@@ -480,7 +589,7 @@ async function runAgent(
         })
       }
 
-      emit({ type: 'status', text: 'Думаю над результатом…' })
+      emit({ type: 'status', text: translate(locale, 'Думаю над результатом…') })
     }
 
     if (signal.aborted) throw new Error('__aborted__')
@@ -497,18 +606,20 @@ async function runAgent(
               title: conv.title,
               createdAt: conv.createdAt,
               updatedAt: conv.updatedAt,
-              messageCount: conv.messages.length
+              messageCount: conv.messages.length,
+              pinned: conv.pinned
             }
           : {
               id: conversationId,
-              title: 'Беседа',
+              title: translate(locale, 'Беседа'),
               createdAt: Date.now(),
               updatedAt: Date.now(),
-              messageCount: 0
+              messageCount: 0,
+              pinned: false
             }
       })
     } else {
-      emit({ type: 'error', message: 'Не удалось сохранить ответ' })
+      emit({ type: 'error', message: translate(locale, 'Не удалось сохранить ответ') })
     }
   } catch (error) {
     const isAbort = signal.aborted || (error instanceof Error && error.message === '__aborted__')
@@ -516,7 +627,7 @@ async function runAgent(
       const message = saveAssistant({ aborted: true })
       emit({ type: 'aborted', message: message ?? undefined })
     } else {
-      const friendly = describeError(error)
+      const friendly = describeError(error, locale)
       const message = saveAssistant({ error: friendly })
       emit({ type: 'error', message: friendly })
       if (message) {
@@ -530,14 +641,16 @@ async function runAgent(
                 title: conv.title,
                 createdAt: conv.createdAt,
                 updatedAt: conv.updatedAt,
-                messageCount: conv.messages.length
+                messageCount: conv.messages.length,
+                pinned: conv.pinned
               }
             : {
                 id: conversationId,
-                title: 'Беседа',
+                title: translate(locale, 'Беседа'),
                 createdAt: Date.now(),
                 updatedAt: Date.now(),
-                messageCount: 0
+                messageCount: 0,
+                pinned: false
               }
         })
       }
@@ -551,20 +664,62 @@ export function startAgentRun(
   payload: SendMessagePayload,
   emit: (event: AgentEvent) => void
 ): SendMessageResult {
+  const locale = getSettings().ui.locale
   try {
     const conversation = getConversation(payload.conversationId)
-    if (!conversation) return { ok: false, error: 'Беседа не найдена' }
+    if (!conversation) {
+      return { ok: false, error: translate(locale, 'Беседа не найдена') }
+    }
   } catch {
-    return { ok: false, error: 'Беседа не найдена' }
+    return { ok: false, error: translate(locale, 'Беседа не найдена') }
   }
 
   if (activeRuns.has(payload.conversationId)) {
-    return { ok: false, error: 'Помощник уже отвечает в этой беседе' }
+    return {
+      ok: false,
+      error: translate(locale, 'Помощник уже отвечает в этой беседе')
+    }
   }
 
   const controller = new AbortController()
   activeRuns.set(payload.conversationId, controller)
   void runAgent(payload, emit, controller)
+  return { ok: true }
+}
+
+export function startRegeneration(
+  conversationId: string,
+  emit: (event: AgentEvent) => void
+): SendMessageResult {
+  const locale = getSettings().ui.locale
+  if (activeRuns.has(conversationId)) {
+    return {
+      ok: false,
+      error: translate(locale, 'Помощник уже отвечает в этой беседе')
+    }
+  }
+  const removed = removeLastAssistant(conversationId)
+  if (!removed) return { ok: false, error: translate(locale, 'Беседа не найдена') }
+  const lastUser = [...removed.conversation.messages]
+    .reverse()
+    .find((message) => message.role === 'user')
+  if (!lastUser) {
+    return { ok: false, error: translate(locale, 'Нет сообщения для повторной генерации') }
+  }
+
+  const controller = new AbortController()
+  activeRuns.set(conversationId, controller)
+  void runAgent(
+    {
+      conversationId,
+      text: lastUser.content,
+      attachments: lastUser.attachments ?? [],
+      research: lastUser.research
+    },
+    emit,
+    controller,
+    { existingUserId: lastUser.id, research: lastUser.research }
+  )
   return { ok: true }
 }
 

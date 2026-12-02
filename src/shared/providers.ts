@@ -8,11 +8,13 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     models: ['gpt-4.1-mini', 'gpt-4.1', 'gpt-4o-mini', 'o4-mini'],
     keyUrl: 'https://platform.openai.com/api-keys',
     hint: 'Ключ начинается с sk-…',
+    hintEn: 'The key starts with sk-…',
     requiresKey: true
   },
   {
     id: 'openrouter',
     name: 'OpenRouter (много моделей, один ключ)',
+    nameEn: 'OpenRouter (many models, one key)',
     baseUrl: 'https://openrouter.ai/api/v1',
     models: [
       'openai/gpt-4.1-mini',
@@ -22,6 +24,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     ],
     keyUrl: 'https://openrouter.ai/keys',
     hint: 'Удобно: один ключ даёт доступ к десяткам моделей.',
+    hintEn: 'Convenient: one key gives access to dozens of models.',
     requiresKey: true
   },
   {
@@ -31,6 +34,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     models: ['deepseek-chat', 'deepseek-reasoner'],
     keyUrl: 'https://platform.deepseek.com/api_keys',
     hint: 'Недорого и хорошо понимает русский.',
+    hintEn: 'Affordable and good at Russian.',
     requiresKey: true
   },
   {
@@ -40,6 +44,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     models: ['gemini-2.5-flash', 'gemini-2.5-pro'],
     keyUrl: 'https://aistudio.google.com/apikey',
     hint: 'Есть бесплатный тариф.',
+    hintEn: 'Free tier available.',
     requiresKey: true
   },
   {
@@ -49,11 +54,13 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     models: ['claude-sonnet-4-5', 'claude-opus-4-1', 'claude-haiku-4-5'],
     keyUrl: 'https://console.anthropic.com/settings/keys',
     hint: 'Подключается через совместимый API.',
+    hintEn: 'Connects through the compatible API.',
     requiresKey: true
   },
   {
     id: 'groq',
     name: 'Groq (очень быстро)',
+    nameEn: 'Groq (very fast)',
     baseUrl: 'https://api.groq.com/openai/v1',
     models: ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b'],
     keyUrl: 'https://console.groq.com/keys',
@@ -70,17 +77,21 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   {
     id: 'ollama',
     name: 'Ollama (локально, без ключа)',
+    nameEn: 'Ollama (local, no key)',
     baseUrl: 'http://127.0.0.1:11434/v1',
     models: ['qwen2.5:7b', 'llama3.1:8b', 'gemma3:4b'],
     hint: 'Нужно установить Ollama и скачать модель. Работает без интернета.',
+    hintEn: 'Install Ollama and download a model. Works offline.',
     requiresKey: false
   },
   {
     id: 'custom',
     name: 'Свой сервер (OpenAI-совместимый)',
+    nameEn: 'Custom server (OpenAI-compatible)',
     baseUrl: '',
     models: [],
     hint: 'Подойдёт любой API, совместимый с OpenAI: LM Studio, vLLM, PROXY и т. п.',
+    hintEn: 'Any OpenAI-compatible API works: LM Studio, vLLM, a proxy, etc.',
     requiresKey: false
   }
 ]

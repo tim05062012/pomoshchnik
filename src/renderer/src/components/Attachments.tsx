@@ -1,6 +1,6 @@
 import { File, FileSpreadsheet, FileText, Image as ImageIcon, Presentation, X } from 'lucide-react'
 import type { AttachmentRef } from '../../../shared/types'
-import { formatSize } from '../utils'
+import { useI18n } from '../i18n'
 
 const LABEL: Record<string, string> = {
   image: 'Изображение',
@@ -26,6 +26,7 @@ interface ChipProps {
 }
 
 export function AttachmentChip({ attachment, onRemove }: ChipProps): React.JSX.Element {
+  const { t, formatBytes } = useI18n()
   return (
     <div className={`attachment-chip kind-${attachment.kind}`} title={attachment.name}>
       <span className="attachment-icon">
@@ -34,14 +35,14 @@ export function AttachmentChip({ attachment, onRemove }: ChipProps): React.JSX.E
       <span className="attachment-text">
         <span className="attachment-name">{attachment.name}</span>
         <span className="attachment-meta">
-          {LABEL[attachment.kind] ?? 'Файл'} · {formatSize(attachment.size)}
+          {t(LABEL[attachment.kind] ?? 'Файл')} · {formatBytes(attachment.size)}
         </span>
       </span>
       {onRemove ? (
         <button
           type="button"
           className="attachment-remove"
-          aria-label={`Убрать ${attachment.name}`}
+          aria-label={t('Убрать {name}', { name: attachment.name })}
           onClick={() => onRemove(attachment.id)}
         >
           <X size={14} />

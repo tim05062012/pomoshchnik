@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { marked } from 'marked'
 import { cacheDir, ensureDir } from '../paths'
+import { translate } from '../../shared/i18n'
 import {
   ensureParent,
   fileKindOf,
@@ -176,7 +177,10 @@ export const pdfTools: ToolDefinition[] = [
       required: ['path', 'title', 'content'],
       additionalProperties: false
     },
-    label: (args) => `Создаю PDF «${path.basename(String(args.path ?? ''))}»`,
+    label: (args, locale) =>
+      translate(locale, 'Создаю PDF «{name}»', {
+        name: path.basename(String(args.path ?? ''))
+      }),
     run: async (args, ctx): Promise<ToolOutcome> => {
       try {
         const target = uniquePath(withExtension(resolveSafePath(ctx, args.path), '.pdf'))

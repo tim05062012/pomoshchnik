@@ -9,6 +9,7 @@ import {
   uniquePath
 } from './paths'
 import { attachmentKind, extractAttachment, formatBytes, mimeOf } from './extract'
+import { translate } from '../../shared/i18n'
 import type { ToolDefinition, ToolOutcome } from './types'
 
 function ok(summary: string, files?: ToolOutcome['files'], details?: string): ToolOutcome {
@@ -79,9 +80,11 @@ export const fsTools: ToolDefinition[] = [
       },
       additionalProperties: false
     },
-    label: (args) => {
+    label: (args, locale) => {
       const folder = typeof args.folder === 'string' ? args.folder : ''
-      return folder ? `Смотрю папку «${folder}»` : 'Смотрю рабочую папку'
+      return folder
+        ? translate(locale, 'Смотрю папку «{folder}»', { folder })
+        : translate(locale, 'Смотрю рабочую папку')
     },
     run: async (args, ctx) => {
       try {
@@ -117,7 +120,10 @@ export const fsTools: ToolDefinition[] = [
       required: ['path'],
       additionalProperties: false
     },
-    label: (args) => `Читаю «${path.basename(String(args.path ?? ''))}»`,
+    label: (args, locale) =>
+      translate(locale, 'Читаю «{name}»', {
+        name: path.basename(String(args.path ?? ''))
+      }),
     run: async (args, ctx) => {
       try {
         const file = resolveSafePath(ctx, args.path)
@@ -170,7 +176,10 @@ export const fsTools: ToolDefinition[] = [
       required: ['path', 'content'],
       additionalProperties: false
     },
-    label: (args) => `Сохраняю «${path.basename(String(args.path ?? ''))}»`,
+    label: (args, locale) =>
+      translate(locale, 'Сохраняю «{name}»', {
+        name: path.basename(String(args.path ?? ''))
+      }),
     run: async (args, ctx) => {
       try {
         const file = resolveSafePath(ctx, args.path)
@@ -207,7 +216,8 @@ export const fsTools: ToolDefinition[] = [
       required: ['path'],
       additionalProperties: false
     },
-    label: (args) => `Создаю папку «${String(args.path ?? '')}»`,
+    label: (args, locale) =>
+      translate(locale, 'Создаю папку «{name}»', { name: String(args.path ?? '') }),
     run: async (args, ctx) => {
       try {
         const dir = resolveSafePath(ctx, args.path)
@@ -230,7 +240,10 @@ export const fsTools: ToolDefinition[] = [
       required: ['from', 'to'],
       additionalProperties: false
     },
-    label: (args) => `Перемещаю «${path.basename(String(args.from ?? ''))}»`,
+    label: (args, locale) =>
+      translate(locale, 'Перемещаю «{name}»', {
+        name: path.basename(String(args.from ?? ''))
+      }),
     run: async (args, ctx) => {
       try {
         const from = resolveSafePath(ctx, args.from)
@@ -268,7 +281,10 @@ export const fsTools: ToolDefinition[] = [
       required: ['path'],
       additionalProperties: false
     },
-    label: (args) => `Открываю «${path.basename(String(args.path ?? ''))}»`,
+    label: (args, locale) =>
+      translate(locale, 'Открываю «{name}»', {
+        name: path.basename(String(args.path ?? ''))
+      }),
     run: async (args, ctx) => {
       try {
         const target = resolveSafePath(ctx, args.path)
@@ -285,7 +301,7 @@ export const fsTools: ToolDefinition[] = [
     name: 'get_current_datetime',
     description: 'Узнать текущую дату, время и день недели на компьютере пользователя.',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
-    label: () => 'Смотрю дату и время',
+    label: (_args, locale) => translate(locale, 'Смотрю дату и время'),
     run: async () => {
       const now = new Date()
       const formatted = new Intl.DateTimeFormat('ru-RU', {

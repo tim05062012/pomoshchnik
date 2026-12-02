@@ -1,6 +1,7 @@
 import OpenAI from 'openai'
 import type { ProviderSettings, ProviderTestResult } from '../shared/types'
 import { describeError } from './agent/errors'
+import { translate, type Locale } from '../shared/i18n'
 
 export function normalizeBaseUrl(url: string): string {
   return url.trim().replace(/\/+$/, '')
@@ -33,16 +34,19 @@ export function createProviderClient(
   })
 }
 
-export async function testProvider(provider: ProviderSettings): Promise<ProviderTestResult> {
+export async function testProvider(
+  provider: ProviderSettings,
+  locale: Locale = 'ru'
+): Promise<ProviderTestResult> {
   const started = Date.now()
   if (!provider.baseUrl.trim()) {
-    return { ok: false, message: 'Укажите адрес API (base URL).' }
+    return { ok: false, message: translate(locale, 'Укажите адрес API (base URL).') }
   }
   if (!provider.model.trim()) {
-    return { ok: false, message: 'Укажите название модели.' }
+    return { ok: false, message: translate(locale, 'Укажите название модели.') }
   }
   if (!provider.apiKey.trim() && !/localhost|127\.0\.0\.1/.test(provider.baseUrl)) {
-    return { ok: false, message: 'Вставьте ключ API.' }
+    return { ok: false, message: translate(locale, 'Вставьте ключ API.') }
   }
 
   const client = createProviderClient(provider, 45_000, 0)
@@ -68,23 +72,28 @@ export async function testProvider(provider: ProviderSettings): Promise<Provider
     return {
       ok: true,
       message: text
-        ? `Модель ответила: «${text}»`
-        : 'Подключение работает, модель ответила пустым сообщением.',
+        ? translate(locale, 'Модель ответила: «{text}»', { text })
+        : translate(locale, 'Подключение работает, модель ответила пустым сообщением.'),
       model: provider.model,
       latencyMs: Date.now() - started
     }
   } catch (error) {
     return {
       ok: false,
-      message: describeError(error),
+      message: describeError(error, locale),
       model: provider.model,
       latencyMs: Date.now() - started
     }
   }
 }
 
-export async function listModels(provider: ProviderSettings): Promise<string[]> {
-  if (!provider.baseUrl.trim()) throw new Error('Укажите адрес API (base URL).')
+export async function listModels(
+  provider: ProviderSettings,
+  locale: Locale = 'ru'
+): Promise<string[]> {
+  if (!provider.baseUrl.trim()) {
+    throw new Error(translate(locale, 'Укажите адрес API (base URL).'))
+  }
   const base = normalizeBaseUrl(provider.baseUrl)
   const headers: Record<string, string> = {
     Accept: 'application/json',
@@ -99,8 +108,10 @@ export async function listModels(provider: ProviderSettings): Promise<string[]> 
   if (!res.ok) {
     throw new Error(
       res.status === 401
-        ? 'Ключ API не подошёл при загрузке списка моделей.'
-        : `Сервер вернул HTTP ${res.status} при загрузке списка моделей.`
+        ? translate(locale, 'Ключ API не подошёл при загрузке списка моделей.')
+        : translate(locale, 'Сервер вернул HTTP {status} при загрузке списка моделей.', {
+            status: res.status
+          })
     )
   }
   const data = (await res.json()) as {

@@ -7,20 +7,32 @@ import {
   type IpcMainInvokeEvent
 } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { addAttachmentFiles } from './attachments'
+import { addAttachmentBuffer, addAttachmentFiles } from './attachments'
 import { getSettings, saveSettings } from './settings'
 import {
   createConversation,
   deleteConversation,
   getConversation,
   listConversations,
-  renameConversation
+  renameConversation,
+  rewindToMessage,
+  searchConversations,
+  setPinned
 } from './store'
-import { abortAgentRun, startAgentRun } from './agent/runtime'
+import {
+  abortAgentRun,
+  isRunActive,
+  startAgentRun,
+  startRegeneration
+} from './agent/runtime'
+import { exportConversation } from './chat-export'
+import { captureScreen, listWorkspaceTree, previewFile, transcribeAudio, trashFile } from './files'
 import { mcpManager, testMcpServer } from './mcp'
+import { pluginManager } from './plugins/manager'
 import { listModels, testProvider } from './provider-client'
 import { checkForUpdates, getUpdateStatus, installUpdate } from './updater'
 import { setSearchSettingsProvider } from './tools/web'
+import { translate } from '../shared/i18n'
 import type {
   AgentEvent,
   AppSettings,
@@ -71,6 +83,9 @@ export function registerIpc(): void {
   mcpManager.setStatusListener((statuses) => {
     broadcast('mcp:status', statuses)
   })
+  pluginManager.setStatusListener((statuses) => {
+    broadcast('plugins:status', statuses)
+  })
 
   ipcMain.handle('settings:get', () => getSettings())
 
@@ -78,6 +93,9 @@ export function registerIpc(): void {
     const settings = saveSettings(patch)
     void mcpManager.sync(settings.mcpServers).catch((error) => {
       console.error('MCP sync failed:', error)
+    })
+    void pluginManager.sync(settings.plugins).catch((error) => {
+      console.error('Plugin sync failed:', error)
     })
     return settings
   })
@@ -92,19 +110,51 @@ export function registerIpc(): void {
     return result.canceled ? null : result.filePaths[0]
   })
 
-  ipcMain.handle('settings:testProvider', async (_event, provider: ProviderSettings) => {
-    return testProvider(provider)
-  })
+  ipcMain.handle(
+    'settings:testProvider',
+    async (_event, provider: ProviderSettings, locale: 'ru' | 'en' = 'ru') => {
+      return testProvider(provider, locale)
+    }
+  )
 
-  ipcMain.handle('settings:listModels', async (_event, provider: ProviderSettings) => {
-    return listModels(provider)
-  })
+  ipcMain.handle(
+    'settings:listModels',
+    async (_event, provider: ProviderSettings, locale: 'ru' | 'en' = 'ru') => {
+      return listModels(provider, locale)
+    }
+  )
 
   ipcMain.handle('settings:testMcp', async (_event, config: McpServerSettings) => {
     return testMcpServer(normalizeMcpForTest(config))
   })
 
   ipcMain.handle('mcp:status', () => mcpManager.getStatuses())
+  ipcMain.handle('plugins:status', () => pluginManager.getStatuses())
+  ipcMain.handle(
+    'plugins:set',
+    async (
+      _event,
+      payload: { id: string; installed?: boolean; enabled?: boolean }
+    ) => {
+      const settings = getSettings()
+      const states = [...settings.plugins]
+      let state = states.find((item) => item.id === payload.id)
+      if (!state) {
+        state = { id: payload.id, installed: false, enabled: false }
+        states.push(state)
+      }
+      if (typeof payload.installed === 'boolean') {
+        state.installed = payload.installed
+        if (!payload.installed) state.enabled = false
+      }
+      if (typeof payload.enabled === 'boolean') {
+        state.enabled = payload.enabled
+        if (payload.enabled) state.installed = true
+      }
+      const saved = saveSettings({ plugins: states })
+      return pluginManager.sync(saved.plugins)
+    }
+  )
 
   ipcMain.handle('files:pick', async (event, conversationId: string) => {
     const win = windowFrom(event)
@@ -137,13 +187,85 @@ export function registerIpc(): void {
     }
   )
 
+  ipcMain.handle(
+    'files:addBuffer',
+    (
+      _event,
+      payload: {
+        conversationId: string
+        data: ArrayBuffer
+        name: string
+        mime: string
+      }
+    ) => {
+      return addAttachmentBuffer(
+        payload.conversationId,
+        new Uint8Array(payload.data),
+        payload.name,
+        payload.mime
+      )
+    }
+  )
+
+  ipcMain.handle('files:tree', (_event, query: string) => listWorkspaceTree(query ?? ''))
+
+  ipcMain.handle('files:preview', async (_event, target: string) => {
+    return previewFile(target, getSettings().ui.locale)
+  })
+
+  ipcMain.handle('files:trash', (_event, target: string) => trashFile(target))
+
+  ipcMain.handle('screenshots:capture', async (event, conversationId: string) => {
+    return captureScreen(conversationId, windowFrom(event) ?? null)
+  })
+
+  ipcMain.handle(
+    'voice:transcribe',
+    (
+      _event,
+      payload: { data: ArrayBuffer; mime: string; language: 'auto' | 'ru' | 'en' }
+    ) => {
+      return transcribeAudio(
+        new Uint8Array(payload.data),
+        payload.mime || 'audio/webm',
+        payload.language ?? 'auto'
+      )
+    }
+  )
+
   ipcMain.handle('conversations:list', () => listConversations())
+  ipcMain.handle('conversations:search', (_event, query: string) =>
+    searchConversations(query ?? '')
+  )
   ipcMain.handle('conversations:create', () => createConversation())
   ipcMain.handle('conversations:get', (_event, id: string) => getConversation(id))
   ipcMain.handle('conversations:delete', (_event, id: string) => deleteConversation(id))
   ipcMain.handle('conversations:rename', (_event, payload: { id: string; title: string }) =>
     renameConversation(payload.id, payload.title)
   )
+  ipcMain.handle(
+    'conversations:pin',
+    (_event, payload: { id: string; pinned: boolean }) =>
+      setPinned(payload.id, payload.pinned)
+  )
+  ipcMain.handle(
+    'conversations:export',
+    (_event, payload: { id: string; format: 'docx' | 'pdf' }) =>
+      exportConversation(payload.id, payload.format, getSettings().ui.locale)
+  )
+  ipcMain.handle('conversations:rewind', (_event, payload: { id: string; messageId: string }) => {
+    if (isRunActive(payload.id)) {
+      abortAgentRun(payload.id)
+      return {
+        ok: false,
+        error: translate(getSettings().ui.locale, 'Сначала остановите текущий ответ')
+      }
+    }
+    const result = rewindToMessage(payload.id, payload.messageId)
+    return result
+      ? { ok: true, conversation: result.conversation, message: result.message }
+      : { ok: false, error: 'Сообщение не найдено' }
+  })
 
   ipcMain.handle('chat:send', (event, payload: SendMessagePayload) => {
     const result = startAgentRun(payload, (agentEvent: AgentEvent) => {
@@ -159,6 +281,14 @@ export function registerIpc(): void {
 
   ipcMain.handle('chat:abort', (_event, conversationId: string) => {
     return abortAgentRun(conversationId)
+  })
+
+  ipcMain.handle('chat:regenerate', (event, conversationId: string) => {
+    return startRegeneration(conversationId, (agentEvent: AgentEvent) => {
+      if (!event.sender.isDestroyed()) {
+        event.sender.send('agent:event', { conversationId, event: agentEvent })
+      }
+    })
   })
 
   ipcMain.handle('shell:openPath', async (_event, target: string) => {
@@ -188,7 +318,7 @@ export function registerIpc(): void {
   ipcMain.handle('updates:check', () => checkForUpdates())
   ipcMain.handle('updates:install', async () => {
     await Promise.race([
-      mcpManager.closeAll(),
+      Promise.allSettled([mcpManager.closeAll(), pluginManager.closeAll()]),
       new Promise((resolve) => setTimeout(resolve, 1500))
     ])
     return installUpdate()

@@ -5,6 +5,7 @@ export interface ToolContext {
   conversationId: string
   attachmentsDir: string
   signal?: AbortSignal
+  locale: 'ru' | 'en'
 }
 
 export interface ToolOutcome {
@@ -18,7 +19,7 @@ export interface ToolDefinition {
   name: string
   description: string
   parameters: Record<string, unknown>
-  label: (args: Record<string, unknown>) => string
+  label: (args: Record<string, unknown>, locale: 'ru' | 'en') => string
   run: (args: Record<string, unknown>, ctx: ToolContext) => Promise<ToolOutcome>
 }
 

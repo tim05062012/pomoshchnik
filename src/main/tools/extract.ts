@@ -259,6 +259,34 @@ export async function extractAttachment(ref: AttachmentRef): Promise<AttachmentR
   }
 }
 
+export async function renderPdfPages(
+  filePath: string,
+  maxPages = 3
+): Promise<string[]> {
+  try {
+    const { getDocumentProxy, renderPageAsImage } = await import('unpdf')
+    const data = new Uint8Array(fs.readFileSync(filePath))
+    const pdf = await getDocumentProxy(data)
+    const count = Math.min(pdf.numPages, maxPages)
+    const images: string[] = []
+    for (let page = 1; page <= count; page++) {
+      try {
+        const url = await renderPageAsImage(pdf, page, {
+          canvasImport: () => import('@napi-rs/canvas'),
+          toDataURL: true,
+          scale: 1.6
+        })
+        if (typeof url === 'string') images.push(url)
+      } catch {
+        // страница не отрендерилась — пропускаем
+      }
+    }
+    return images
+  } catch {
+    return []
+  }
+}
+
 export function imageDataUrl(filePath: string, maxWidth = 1400): string | null {
   try {
     let image = nativeImage.createFromPath(filePath)

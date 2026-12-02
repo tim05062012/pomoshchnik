@@ -63,3 +63,41 @@ export function addAttachmentFiles(
 
   return { added, errors }
 }
+
+export function addAttachmentBuffer(
+  conversationId: string,
+  data: Uint8Array,
+  name: string,
+  mime: string
+): { added: AttachmentRef | null; error?: string } {
+  if (!/^[a-zA-Z0-9_-]+$/.test(conversationId)) {
+    return { added: null, error: 'Некорректная беседа' }
+  }
+  if (data.length > MAX_FILE_SIZE) {
+    return { added: null, error: 'Файл больше 30 МБ' }
+  }
+  try {
+    const dir = ensureDir(conversationAttachmentsDir(conversationId))
+    const id = randomUUID()
+    const safe = safeName(name)
+    const destination = path.join(dir, `${id.slice(0, 8)}-${safe}`)
+    fs.writeFileSync(destination, Buffer.from(data))
+    return {
+      added: {
+        id,
+        name,
+        path: destination,
+        size: data.length,
+        kind: attachmentKind(destination),
+        mime
+      }
+    }
+  } catch (error) {
+    return {
+      added: null,
+      error: error instanceof Error ? error.message : String(error)
+    }
+  }
+}
+
+

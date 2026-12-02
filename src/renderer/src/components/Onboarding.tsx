@@ -3,15 +3,18 @@ import { ArrowRight, FolderOpen, KeyRound, Loader2, ShieldCheck } from 'lucide-r
 import type { AppSettings, ProviderSettings } from '../../../shared/types'
 import { getProviderPreset } from '../../../shared/providers'
 import { errorText } from '../utils'
+import { useI18n } from '../i18n'
 import { Logo } from './Logo'
 import { ProviderFields } from './ProviderFields'
 
 interface Props {
   settings: AppSettings
   onDone: (settings: AppSettings) => void
+  onLocaleChange: (locale: 'ru' | 'en') => void
 }
 
-export function Onboarding({ settings, onDone }: Props): React.JSX.Element {
+export function Onboarding({ settings, onDone, onLocaleChange }: Props): React.JSX.Element {
+  const { t, locale } = useI18n()
   const [provider, setProvider] = useState<ProviderSettings>(settings.provider)
   const [workspace, setWorkspace] = useState(settings.workspace)
   const [busy, setBusy] = useState(false)
@@ -31,11 +34,11 @@ export function Onboarding({ settings, onDone }: Props): React.JSX.Element {
   const finish = async (skip = false): Promise<void> => {
     setError('')
     if (!skip && keyMissing) {
-      setError('Вставьте ключ API — без него помощник не сможет отвечать.')
+      setError(t('Вставьте ключ API — без него помощник не сможет отвечать.'))
       return
     }
     if (!skip && !provider.model.trim()) {
-      setError('Укажите название модели.')
+      setError(t('Укажите название модели.'))
       return
     }
     setBusy(true)
@@ -43,6 +46,7 @@ export function Onboarding({ settings, onDone }: Props): React.JSX.Element {
       const saved = await window.api.saveSettings({
         provider: skip ? settings.provider : provider,
         workspace,
+        ui: settings.ui,
         onboardingDone: true
       })
       onDone(saved)
@@ -59,8 +63,24 @@ export function Onboarding({ settings, onDone }: Props): React.JSX.Element {
         <div className="onboarding-header">
           <Logo size={52} />
           <div>
-            <h1>Давайте настроим помощника</h1>
-            <p>Один раз вставляем ключ — дальше просто общаемся.</p>
+            <h1>{t('Давайте настроим помощника')}</h1>
+            <p>{t('Один раз вставляем ключ — дальше просто общаемся.')}</p>
+          </div>
+          <div className="onboarding-lang">
+            <button
+              type="button"
+              className={locale === 'ru' ? 'active' : ''}
+              onClick={() => onLocaleChange('ru')}
+            >
+              RU
+            </button>
+            <button
+              type="button"
+              className={locale === 'en' ? 'active' : ''}
+              onClick={() => onLocaleChange('en')}
+            >
+              EN
+            </button>
           </div>
         </div>
 
@@ -68,7 +88,7 @@ export function Onboarding({ settings, onDone }: Props): React.JSX.Element {
           <div className="section-title">
             <span className="section-number">1</span>
             <KeyRound size={18} />
-            Модель и ключ
+            {t('Модель и ключ')}
           </div>
           <ProviderFields value={provider} onChange={setProvider} compact />
         </div>
@@ -77,18 +97,18 @@ export function Onboarding({ settings, onDone }: Props): React.JSX.Element {
           <div className="section-title">
             <span className="section-number">2</span>
             <FolderOpen size={18} />
-            Куда сохранять файлы
+            {t('Куда сохранять файлы')}
           </div>
           <div className="folder-picker">
             <div className="folder-path" title={workspace}>
               {workspace}
             </div>
             <button type="button" className="btn btn-secondary" onClick={() => void pickFolder()}>
-              Изменить
+              {t('Изменить')}
             </button>
           </div>
           <div className="field-hint">
-            Здесь будут появляться презентации, таблицы и документы, которые создаст помощник.
+            {t('Здесь будут появляться презентации, таблицы и документы, которые создаст помощник.')}
           </div>
         </div>
 
@@ -97,11 +117,11 @@ export function Onboarding({ settings, onDone }: Props): React.JSX.Element {
         <div className="onboarding-footer">
           <div className="privacy-note">
             <ShieldCheck size={16} />
-            Ключ хранится только на этом компьютере в зашифрованном виде.
+            {t('Ключ хранится только на этом компьютере в зашифрованном виде.')}
           </div>
           <div className="onboarding-actions">
             <button type="button" className="btn btn-ghost" onClick={() => void finish(true)}>
-              Настроить позже
+              {t('Настроить позже')}
             </button>
             <button
               type="button"
@@ -110,7 +130,7 @@ export function Onboarding({ settings, onDone }: Props): React.JSX.Element {
               disabled={busy}
             >
               {busy ? <Loader2 size={18} className="spin" /> : null}
-              Начать
+              {t('Начать')}
               <ArrowRight size={18} />
             </button>
           </div>

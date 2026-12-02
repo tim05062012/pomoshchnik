@@ -1,6 +1,7 @@
 import { ExternalLink, File, FileSpreadsheet, FileText, FolderOpen, Image as ImageIcon, Presentation } from 'lucide-react'
 import type { GeneratedFile } from '../../../shared/types'
-import { fileKind, formatSize } from '../utils'
+import { fileKind } from '../utils'
+import { useI18n } from '../i18n'
 
 const KIND_LABEL: Record<string, string> = {
   docx: 'Документ Word',
@@ -27,11 +28,12 @@ interface Props {
 }
 
 export function FileCard({ file, onNotify }: Props): React.JSX.Element {
+  const { t, formatBytes } = useI18n()
   const kind = fileKind(file)
 
   const open = async (): Promise<void> => {
     const result = await window.api.openPath(file.path)
-    if (!result.ok) onNotify?.(result.error || 'Не удалось открыть файл', 'error')
+    if (!result.ok) onNotify?.(result.error || t('Не удалось открыть файл'), 'error')
   }
 
   return (
@@ -44,18 +46,18 @@ export function FileCard({ file, onNotify }: Props): React.JSX.Element {
           {file.name}
         </div>
         <div className="file-card-meta">
-          {KIND_LABEL[kind] ?? 'Файл'}
-          {file.size ? ` · ${formatSize(file.size)}` : ''}
+          {t(KIND_LABEL[kind] ?? 'Файл')}
+          {file.size ? ` · ${formatBytes(file.size)}` : ''}
         </div>
       </div>
       <div className="file-card-actions">
         <button type="button" className="btn btn-small btn-primary" onClick={open}>
-          <ExternalLink size={15} /> Открыть
+          <ExternalLink size={15} /> {t('Открыть')}
         </button>
         <button
           type="button"
           className="btn btn-icon btn-ghost"
-          title="Показать в папке"
+          title={t('Показать в папке')}
           onClick={() => void window.api.showInFolder(file.path)}
         >
           <FolderOpen size={17} />

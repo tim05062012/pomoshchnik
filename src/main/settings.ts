@@ -1,10 +1,18 @@
-import { safeStorage } from 'electron'
+import { app, safeStorage } from 'electron'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import { dirname } from 'node:path'
 import { defaultWorkspace, ensureDir, settingsFile } from './paths'
 import { getProviderPreset } from '../shared/providers'
-import type { AppSettings, McpServerSettings, ProviderSettings } from '../shared/types'
+import { PLUGIN_CATALOG } from '../shared/plugins'
+import type {
+  AppSettings,
+  McpServerSettings,
+  PluginState,
+  ProviderSettings,
+  UiSettings,
+  VoiceSettings
+} from '../shared/types'
 
 const DEFAULT_PRESET = getProviderPreset('openrouter')
 
@@ -23,9 +31,15 @@ const DEFAULT_SETTINGS: AppSettings = {
   },
   workspace: '',
   mcpServers: [],
+  plugins: [],
+  voice: {
+    transcriptionModel: '',
+    language: 'auto'
+  },
   ui: {
     fontSize: 'normal',
-    theme: 'light'
+    theme: 'light',
+    locale: 'ru'
   },
   onboardingDone: false
 }
@@ -107,6 +121,44 @@ function normalizeMcpServers(raw: unknown): McpServerSettings[] {
   return result
 }
 
+function normalizePlugins(raw: unknown): PluginState[] {
+  if (!Array.isArray(raw)) return []
+  const known = new Set(PLUGIN_CATALOG.map((plugin) => plugin.id))
+  const seen = new Set<string>()
+  const result: PluginState[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const state = item as Partial<PluginState>
+    if (typeof state.id !== 'string' || !known.has(state.id) || seen.has(state.id)) continue
+    seen.add(state.id)
+    result.push({
+      id: state.id,
+      installed: state.installed !== false,
+      enabled: state.enabled !== false
+    })
+  }
+  return result
+}
+
+function normalizeVoice(raw: unknown): VoiceSettings {
+  const voice = (raw ?? {}) as Partial<VoiceSettings>
+  return {
+    transcriptionModel:
+      typeof voice.transcriptionModel === 'string' ? voice.transcriptionModel : '',
+    language:
+      voice.language === 'ru' || voice.language === 'en' ? voice.language : 'auto'
+  }
+}
+
+function normalizeUi(base: UiSettings, patch: Partial<UiSettings> | undefined): UiSettings {
+  const merged = { ...base, ...(patch ?? {}) }
+  return {
+    fontSize: merged.fontSize === 'large' ? 'large' : 'normal',
+    theme: merged.theme === 'dark' ? 'dark' : 'light',
+    locale: merged.locale === 'en' ? 'en' : 'ru'
+  }
+}
+
 function mergeSettings(base: AppSettings, patch: Partial<AppSettings>): AppSettings {
   return {
     ...base,
@@ -121,7 +173,9 @@ function mergeSettings(base: AppSettings, patch: Partial<AppSettings>): AppSetti
         ? patch.workspace
         : base.workspace,
     mcpServers: patch.mcpServers ? normalizeMcpServers(patch.mcpServers) : base.mcpServers,
-    ui: { ...base.ui, ...(patch.ui ?? {}) },
+    plugins: patch.plugins ? normalizePlugins(patch.plugins) : base.plugins,
+    voice: normalizeVoice({ ...base.voice, ...(patch.voice ?? {}) }),
+    ui: normalizeUi(base.ui, patch.ui),
     onboardingDone:
       typeof patch.onboardingDone === 'boolean' ? patch.onboardingDone : base.onboardingDone
   }
@@ -139,6 +193,9 @@ export function getSettings(force = false): AppSettings {
   }
 
   const settings = mergeSettings(DEFAULT_SETTINGS, stored)
+  if (typeof (stored.ui as Partial<UiSettings> | undefined)?.locale !== 'string') {
+    settings.ui.locale = app.getLocale().toLowerCase().startsWith('ru') ? 'ru' : 'en'
+  }
   settings.search = {
     ...settings.search,
     tavilyKey: decryptSecret(settings.search.tavilyKey),

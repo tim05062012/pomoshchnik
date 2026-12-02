@@ -1,9 +1,10 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { buildDocx, buildPptx, buildXlsx } from '../src/main/tools/docs'
+import { buildDocx, buildPptx, buildXlsx, docTools } from '../src/main/tools/docs'
 import { extractAttachment } from '../src/main/tools/extract'
 import { searchWeb } from '../src/main/tools/web'
+import ExcelJS from 'exceljs'
 
 const dir = path.join(os.tmpdir(), 'opencode', 'pomoshchnik-test')
 fs.mkdirSync(dir, { recursive: true })
@@ -60,19 +61,38 @@ console.log('привет')
   console.log('xlsx:', fs.statSync(xlsxPath).size, 'bytes')
 
   const pptxPath = path.join(dir, 'Проверка.pptx')
-  const pptx = await buildPptx('Проверка презентации', 'Подзаголовок', [
-    {
-      title: 'О чём это',
-      bullets: ['Первый тезис', 'Второй тезис', 'Третий тезис'],
-      notes: 'Заметки докладчика'
-    },
-    { title: 'Большой раздел' },
-    {
-      title: 'Цифры',
-      bullets: ['Один', 'Два', 'Три', 'Четыре', 'Пять', 'Шесть', 'Семь', 'Восемь'],
-      text: 'Дополнительный текст'
-    }
-  ])
+  const pptx = await buildPptx(
+    'Проверка презентации',
+    'Подзаголовок',
+    [
+      {
+        title: 'О чём это',
+        bullets: ['Первый тезис', 'Второй тезис', 'Третий тезис'],
+        notes: 'Заметки докладчика'
+      },
+      { title: 'Большой раздел', layout: 'section' },
+      {
+        title: 'Таблица',
+        table: {
+          headers: ['Категория', 'Сумма'],
+          rows: [
+            ['Продукты', '30000'],
+            ['Транспорт', '5000']
+          ]
+        }
+      },
+      {
+        title: 'Диаграмма',
+        chart: {
+          type: 'bar',
+          categories: ['Январь', 'Февраль', 'Март'],
+          series: [{ name: 'Расходы', values: [10, 20, 15] }]
+        }
+      }
+    ],
+    'navy',
+    'ru'
+  )
   fs.writeFileSync(pptxPath, pptx)
   console.log('pptx:', fs.statSync(pptxPath).size, 'bytes')
 
@@ -94,6 +114,60 @@ console.log('привет')
     console.log(`${kind} extract:`, text.length, 'chars, sample:', JSON.stringify(text.slice(0, 90)))
     if (text.length < 20) throw new Error(`${kind}: слишком мало текста`)
   }
+
+  const ctx = {
+    workspace: dir,
+    conversationId: 'test',
+    attachmentsDir: dir,
+    locale: 'ru' as const
+  }
+
+  const editDoc = docTools.find((tool) => tool.name === 'edit_document')
+  const editSheet = docTools.find((tool) => tool.name === 'edit_spreadsheet')
+  if (!editDoc || !editSheet) throw new Error('Edit tools not found')
+
+  const docResult = await editDoc.run(
+    {
+      path: path.basename(docxPath),
+      operations: [
+        { type: 'replace', find: 'Молоко', replace: 'Кефир' },
+        { type: 'append', content: '## Добавлено\n\nНовый абзац после редактирования.' }
+      ]
+    },
+    ctx
+  )
+  if (!docResult.ok) throw new Error(docResult.summary)
+  const editedDoc = await extractAttachment({
+    id: 'docx-edit',
+    name: path.basename(docxPath),
+    path: docxPath,
+    size: fs.statSync(docxPath).size,
+    kind: 'docx',
+    mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+  })
+  if (!editedDoc.extractedText?.includes('Кефир')) throw new Error('Replace in DOCX failed')
+  if (!editedDoc.extractedText?.includes('Новый абзац')) throw new Error('Append in DOCX failed')
+  console.log('docx edit: ok')
+
+  const sheetResult = await editSheet.run(
+    {
+      path: path.basename(xlsxPath),
+      operations: [
+        { type: 'set', sheet: 'Расходы', cell: 'B2', value: 99999 },
+        { type: 'addRows', sheet: 'Расходы', rows: [['Новая строка', 1, 2, 3]] },
+        { type: 'addSheet', name: 'Новый лист' }
+      ]
+    },
+    ctx
+  )
+  if (!sheetResult.ok) throw new Error(sheetResult.summary)
+  const workbook = new ExcelJS.Workbook()
+  await workbook.xlsx.load(fs.readFileSync(xlsxPath) as unknown as ArrayBuffer)
+  if (workbook.getWorksheet('Расходы')?.getCell('B2').value !== 99999) {
+    throw new Error('Set cell in XLSX failed')
+  }
+  if (!workbook.getWorksheet('Новый лист')) throw new Error('Add sheet failed')
+  console.log('xlsx edit: ok')
 }
 
 async function testPdf(): Promise<void> {

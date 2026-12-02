@@ -1,12 +1,17 @@
 import { useMemo, useRef } from 'react'
 import { renderMarkdown } from '../markdown'
+import { useI18n } from '../i18n'
 
 interface Props {
   content: string
 }
 
 export function Markdown({ content }: Props): React.JSX.Element {
-  const html = useMemo(() => renderMarkdown(content), [content])
+  const { t } = useI18n()
+  const html = useMemo(
+    () => renderMarkdown(content, { copy: t('Копировать'), code: t('код') }),
+    [content, t]
+  )
   const containerRef = useRef<HTMLDivElement>(null)
 
   const handleClick = (event: React.MouseEvent<HTMLDivElement>): void => {
@@ -22,9 +27,9 @@ export function Markdown({ content }: Props): React.JSX.Element {
         // ignore
       }
       void navigator.clipboard.writeText(code).then(() => {
-        copyButton.textContent = 'Скопировано'
+        copyButton.textContent = t('Скопировано')
         window.setTimeout(() => {
-          copyButton.textContent = 'Копировать'
+          copyButton.textContent = t('Копировать')
         }, 1600)
       })
       return

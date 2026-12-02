@@ -1,59 +1,102 @@
 import { useMemo } from 'react'
-import { Plus, Settings, Sparkles, Trash2 } from 'lucide-react'
+import {
+  FolderOpen,
+  LayoutTemplate,
+  Pin,
+  PinOff,
+  Plus,
+  Search,
+  Settings,
+  Sparkles,
+  Trash2
+} from 'lucide-react'
 import type { ConversationMeta } from '../../../shared/types'
 import { groupLabel } from '../utils'
+import { useI18n } from '../i18n'
 import { Logo } from './Logo'
 
 interface Props {
   conversations: ConversationMeta[]
   currentId: string | null
+  query: string
+  onQueryChange: (value: string) => void
   onSelect: (id: string) => void
   onNew: () => void
   onDelete: (id: string) => void
+  onPin: (id: string, pinned: boolean) => void
   onSettings: () => void
+  onTemplates: () => void
+  onFiles: () => void
   mcpConnected: number
 }
 
 export function Sidebar({
   conversations,
   currentId,
+  query,
+  onQueryChange,
   onSelect,
   onNew,
   onDelete,
+  onPin,
   onSettings,
+  onTemplates,
+  onFiles,
   mcpConnected
 }: Props): React.JSX.Element {
+  const { t, locale } = useI18n()
+
   const groups = useMemo(() => {
     const map = new Map<string, ConversationMeta[]>()
     for (const conversation of conversations) {
-      const label = groupLabel(conversation.updatedAt)
+      const label = groupLabel(conversation.updatedAt, locale)
       const list = map.get(label) ?? []
       list.push(conversation)
       map.set(label, list)
     }
     return [...map.entries()]
-  }, [conversations])
+  }, [conversations, locale])
 
   return (
     <aside className="sidebar">
       <div className="sidebar-brand">
         <Logo size={38} />
         <div>
-          <div className="brand-title">Помощник</div>
-          <div className="brand-subtitle">чат, поиск и документы</div>
+          <div className="brand-title">{t('Помощник')}</div>
+          <div className="brand-subtitle">{t('чат, поиск и документы')}</div>
         </div>
       </div>
 
       <button type="button" className="new-chat" onClick={onNew}>
         <Plus size={18} />
-        Новый чат
+        {t('Новый чат')}
       </button>
+
+      <div className="sidebar-quick">
+        <button type="button" onClick={onTemplates}>
+          <LayoutTemplate size={16} />
+          {t('Шаблоны')}
+        </button>
+        <button type="button" onClick={onFiles}>
+          <FolderOpen size={16} />
+          {t('Файлы')}
+        </button>
+      </div>
+
+      <label className="sidebar-search">
+        <Search size={15} />
+        <input
+          value={query}
+          onChange={(event) => onQueryChange(event.target.value)}
+          placeholder={t('Поиск по чатам')}
+        />
+      </label>
 
       <div className="sidebar-list">
         {groups.length === 0 ? (
           <div className="sidebar-empty">
             <Sparkles size={18} />
-            <span>Здесь появятся ваши беседы</span>
+            <span>{query ? t('Ничего не найдено') : t('Здесь появятся ваши беседы')}</span>
           </div>
         ) : (
           groups.map(([label, items]) => (
@@ -75,7 +118,15 @@ export function Sidebar({
                   <button
                     type="button"
                     className="conversation-delete"
-                    title="Удалить беседу"
+                    title={conversation.pinned ? t('Открепить') : t('Закрепить')}
+                    onClick={() => onPin(conversation.id, !conversation.pinned)}
+                  >
+                    {conversation.pinned ? <PinOff size={14} /> : <Pin size={14} />}
+                  </button>
+                  <button
+                    type="button"
+                    className="conversation-delete"
+                    title={t('Удалить беседу')}
                     onClick={() => onDelete(conversation.id)}
                   >
                     <Trash2 size={14} />
@@ -90,11 +141,13 @@ export function Sidebar({
       <div className="sidebar-footer">
         <div className="sidebar-status">
           <span className={`status-dot ${mcpConnected ? 'online' : ''}`} />
-          {mcpConnected ? `MCP: ${mcpConnected} подключено` : 'MCP не подключён'}
+          {mcpConnected
+            ? t('MCP: {count} подключено', { count: mcpConnected })
+            : t('MCP не подключён')}
         </div>
         <button type="button" className="settings-button" onClick={onSettings}>
           <Settings size={18} />
-          Настройки
+          {t('Настройки')}
         </button>
       </div>
     </aside>

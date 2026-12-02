@@ -3,6 +3,7 @@ import { Check, Eye, EyeOff, Loader2, RefreshCw, ServerCog, X } from 'lucide-rea
 import { PROVIDER_PRESETS, getProviderPreset } from '../../../shared/providers'
 import type { ProviderSettings, ProviderTestResult } from '../../../shared/types'
 import { errorText } from '../utils'
+import { useI18n } from '../i18n'
 
 interface Props {
   value: ProviderSettings
@@ -11,6 +12,7 @@ interface Props {
 }
 
 export function ProviderFields({ value, onChange, compact }: Props): React.JSX.Element {
+  const { t, locale } = useI18n()
   const [showKey, setShowKey] = useState(false)
   const [models, setModels] = useState<string[]>([])
   const [loadingModels, setLoadingModels] = useState(false)
@@ -42,9 +44,11 @@ export function ProviderFields({ value, onChange, compact }: Props): React.JSX.E
     setLoadingModels(true)
     setLocalError('')
     try {
-      const list = await window.api.listModels(value)
+      const list = await window.api.listModels(value, locale)
       setModels(list)
-      if (!list.length) setLocalError('Сервер не вернул список моделей. Впишите название вручную.')
+      if (!list.length) {
+        setLocalError(t('Сервер не вернул список моделей. Впишите название вручную.'))
+      }
     } catch (error) {
       setLocalError(errorText(error))
     } finally {
@@ -56,7 +60,7 @@ export function ProviderFields({ value, onChange, compact }: Props): React.JSX.E
     setTesting(true)
     setLocalError('')
     try {
-      const result = await window.api.testProvider(value)
+      const result = await window.api.testProvider(value, locale)
       setTestResult(result)
     } catch (error) {
       setTestResult({ ok: false, message: errorText(error) })
@@ -68,21 +72,25 @@ export function ProviderFields({ value, onChange, compact }: Props): React.JSX.E
   return (
     <div className="provider-fields">
       <label className="field">
-        <span className="field-label">Провайдер</span>
+        <span className="field-label">{t('Провайдер')}</span>
         <select value={value.presetId} onChange={(event) => selectPreset(event.target.value)}>
           {PROVIDER_PRESETS.map((item) => (
             <option key={item.id} value={item.id}>
-              {item.name}
+              {locale === 'en' ? item.nameEn ?? item.name : item.name}
             </option>
           ))}
         </select>
       </label>
 
-      {preset.hint ? <div className="field-hint">{preset.hint}</div> : null}
+      {(locale === 'en' ? preset.hintEn ?? preset.hint : preset.hint) ? (
+        <div className="field-hint">
+          {locale === 'en' ? preset.hintEn ?? preset.hint : preset.hint}
+        </div>
+      ) : null}
 
       {value.presetId === 'custom' ? (
         <label className="field">
-          <span className="field-label">Адрес API (base URL)</span>
+          <span className="field-label">{t('Адрес API (base URL)')}</span>
           <input
             type="text"
             value={value.baseUrl}
@@ -94,14 +102,18 @@ export function ProviderFields({ value, onChange, compact }: Props): React.JSX.E
 
       <label className="field">
         <span className="field-label">
-          Ключ API
-          {!preset.requiresKey ? <span className="field-optional"> — необязательно</span> : null}
+          {t('Ключ API')}
+          {!preset.requiresKey ? (
+            <span className="field-optional"> — {t('необязательно')}</span>
+          ) : null}
         </span>
         <div className="input-with-button">
           <input
             type={showKey ? 'text' : 'password'}
             value={value.apiKey}
-            placeholder={preset.requiresKey ? 'Вставьте ключ…' : 'Можно оставить пустым'}
+            placeholder={
+              preset.requiresKey ? t('Вставьте ключ…') : t('Можно оставить пустым')
+            }
             spellCheck={false}
             autoComplete="off"
             onChange={(event) => update({ apiKey: event.target.value })}
@@ -109,7 +121,7 @@ export function ProviderFields({ value, onChange, compact }: Props): React.JSX.E
           <button
             type="button"
             className="btn btn-icon btn-ghost"
-            title={showKey ? 'Скрыть ключ' : 'Показать ключ'}
+            title={showKey ? t('Скрыть ключ') : t('Показать ключ')}
             onClick={() => setShowKey((current) => !current)}
           >
             {showKey ? <EyeOff size={17} /> : <Eye size={17} />}
@@ -121,19 +133,19 @@ export function ProviderFields({ value, onChange, compact }: Props): React.JSX.E
             className="link-button"
             onClick={() => void window.api.openExternal(preset.keyUrl!)}
           >
-            Где взять ключ?
+            {t('Где взять ключ?')}
           </button>
         ) : null}
       </label>
 
       <label className="field">
-        <span className="field-label">Модель</span>
+        <span className="field-label">{t('Модель')}</span>
         <div className="input-with-button">
           <input
             type="text"
             value={value.model}
             list={`models-${value.presetId}`}
-            placeholder="Название модели"
+            placeholder={t('Название модели')}
             spellCheck={false}
             onChange={(event) => update({ model: event.target.value })}
           />
@@ -149,21 +161,21 @@ export function ProviderFields({ value, onChange, compact }: Props): React.JSX.E
             disabled={loadingModels || !value.baseUrl}
           >
             {loadingModels ? <Loader2 size={15} className="spin" /> : <RefreshCw size={15} />}
-            Список
+            {t('Список')}
           </button>
         </div>
         {suggestedModels.length && !models.length ? (
           <div className="field-hint">
-            Можно выбрать из подсказки или вписать название вручную.
+            {t('Можно выбрать из подсказки или вписать название вручную.')}
           </div>
         ) : null}
       </label>
 
       {!compact ? (
         <details className="advanced">
-          <summary>Дополнительно</summary>
+          <summary>{t('Дополнительно')}</summary>
           <label className="field">
-            <span className="field-label">Адрес API (base URL)</span>
+            <span className="field-label">{t('Адрес API (base URL)')}</span>
             <input
               type="text"
               value={value.baseUrl}
@@ -173,7 +185,7 @@ export function ProviderFields({ value, onChange, compact }: Props): React.JSX.E
           </label>
           <label className="field">
             <span className="field-label">
-              Творческость: {value.temperature.toFixed(2)}
+              {t('Творческость: {value}', { value: value.temperature.toFixed(2) })}
             </span>
             <input
               type="range"
@@ -184,7 +196,7 @@ export function ProviderFields({ value, onChange, compact }: Props): React.JSX.E
               onChange={(event) => update({ temperature: Number(event.target.value) })}
             />
             <span className="field-hint">
-              Меньше — точнее и суше, больше — живее и свободнее.
+              {t('Меньше — точнее и суше, больше — живее и свободнее.')}
             </span>
           </label>
         </details>
@@ -198,7 +210,7 @@ export function ProviderFields({ value, onChange, compact }: Props): React.JSX.E
           disabled={testing}
         >
           {testing ? <Loader2 size={16} className="spin" /> : <ServerCog size={16} />}
-          Проверить подключение
+          {t('Проверить подключение')}
         </button>
       </div>
 

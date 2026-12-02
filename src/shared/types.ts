@@ -45,6 +45,7 @@ export interface ChatMessage {
   toolCalls?: ToolCallView[]
   error?: string
   aborted?: boolean
+  research?: boolean
 }
 
 export interface ConversationMeta {
@@ -53,6 +54,7 @@ export interface ConversationMeta {
   createdAt: number
   updatedAt: number
   messageCount: number
+  pinned: boolean
 }
 
 export interface Conversation extends ConversationMeta {
@@ -73,10 +75,12 @@ export type ProviderPresetId =
 export interface ProviderPreset {
   id: ProviderPresetId
   name: string
+  nameEn?: string
   baseUrl: string
   models: string[]
   keyUrl?: string
   hint?: string
+  hintEn?: string
   requiresKey: boolean
 }
 
@@ -109,6 +113,18 @@ export interface McpServerSettings {
 export interface UiSettings {
   fontSize: 'normal' | 'large'
   theme: 'light' | 'dark'
+  locale: 'ru' | 'en'
+}
+
+export interface PluginState {
+  id: string
+  installed: boolean
+  enabled: boolean
+}
+
+export interface VoiceSettings {
+  transcriptionModel: string
+  language: 'auto' | 'ru' | 'en'
 }
 
 export interface AppSettings {
@@ -116,6 +132,8 @@ export interface AppSettings {
   search: SearchSettings
   workspace: string
   mcpServers: McpServerSettings[]
+  plugins: PluginState[]
+  voice: VoiceSettings
   ui: UiSettings
   onboardingDone: boolean
 }
@@ -123,6 +141,16 @@ export interface AppSettings {
 export interface McpServerStatus {
   id: string
   name: string
+  connected: boolean
+  toolCount: number
+  tools: string[]
+  error?: string
+}
+
+export interface PluginStatus {
+  id: string
+  installed: boolean
+  enabled: boolean
   connected: boolean
   toolCount: number
   tools: string[]
@@ -145,6 +173,7 @@ export interface SendMessagePayload {
   conversationId: string
   text: string
   attachments: AttachmentRef[]
+  research?: boolean
 }
 
 export interface ProviderTestResult {
@@ -152,6 +181,32 @@ export interface ProviderTestResult {
   message: string
   model?: string
   latencyMs?: number
+}
+
+export interface FileEntry {
+  name: string
+  path: string
+  relative: string
+  isDirectory: boolean
+  size: number
+  mtime: number
+  kind: FileKind
+}
+
+export interface FilePreview {
+  ok: boolean
+  name: string
+  path: string
+  kind: FileKind
+  text?: string
+  imageUrl?: string
+  error?: string
+}
+
+export interface TranscriptionResult {
+  ok: boolean
+  text?: string
+  error?: string
 }
 
 export interface AppInfo {

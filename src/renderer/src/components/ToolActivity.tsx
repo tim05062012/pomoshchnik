@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Check, ChevronDown, Loader2, X } from 'lucide-react'
 import type { ToolCallView } from '../../../shared/types'
+import { useI18n } from '../i18n'
 import { FileCard } from './FileCard'
 
 interface Props {
@@ -14,6 +15,7 @@ function shortSummary(summary: string): string {
 }
 
 export function ToolActivity({ call, onNotify }: Props): React.JSX.Element {
+  const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const running = call.status === 'running'
   const failed = call.status === 'error'
@@ -41,14 +43,14 @@ export function ToolActivity({ call, onNotify }: Props): React.JSX.Element {
         <div className="tool-body">
           {call.args && Object.keys(call.args).length ? (
             <div className="tool-section">
-              <div className="tool-section-title">Параметры</div>
+              <div className="tool-section-title">{t('Параметры')}</div>
               <pre>{JSON.stringify(call.args, null, 2)}</pre>
             </div>
           ) : null}
           {call.summary ? (
             <div className="tool-section">
               <div className="tool-section-title">
-                {failed ? 'Ошибка' : 'Результат'}
+                {failed ? t('Ошибка') : t('Результат')}
               </div>
               <pre>{call.summary.slice(0, 6000)}</pre>
             </div>

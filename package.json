@@ -12,12 +12,14 @@
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test:tools": "tsx scripts/test-tools.ts",
     "test:mcp": "tsx scripts/test-mcp.ts",
+    "test:plugins": "tsx scripts/test-plugins.ts",
     "dist": "npm run build && electron-builder --win nsis",
     "release": "npm run build && electron-builder --win nsis --publish always"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@mozilla/readability": "^0.6.0",
+    "@napi-rs/canvas": "^1.2.1",
     "cheerio": "^1.2.0",
     "docx": "^9.16.2",
     "electron-updater": "^6.8.11",

@@ -1,5 +1,6 @@
 import { Download, X } from 'lucide-react'
 import type { UpdateStatus } from '../../../shared/types'
+import { useI18n } from '../i18n'
 
 interface Props {
   status: UpdateStatus
@@ -8,6 +9,7 @@ interface Props {
 }
 
 export function UpdateBanner({ status, onInstall, onDismiss }: Props): React.JSX.Element | null {
+  const { t } = useI18n()
   if (!['available', 'downloading', 'downloaded'].includes(status.state)) return null
 
   const ready = status.state === 'downloaded'
@@ -21,14 +23,14 @@ export function UpdateBanner({ status, onInstall, onDismiss }: Props): React.JSX
       <div className="update-info">
         <div className="update-title">
           {ready
-            ? `Обновление ${status.version ?? ''} готово`
-            : `Скачивается обновление ${status.version ?? ''}`}
+            ? t('Обновление {version} готово', { version: status.version ?? '' })
+            : t('Скачивается обновление {version}', { version: status.version ?? '' })}
         </div>
         <div className="update-sub">
           {ready
-            ? 'Перезапустите приложение, чтобы установить новую версию.'
+            ? t('Перезапустите приложение, чтобы установить новую версию.')
             : status.state === 'available'
-              ? 'Начинаю загрузку…'
+              ? t('Начинаю загрузку…')
               : `${percent}%`}
         </div>
         {!ready ? (
@@ -39,14 +41,14 @@ export function UpdateBanner({ status, onInstall, onDismiss }: Props): React.JSX
       </div>
       {ready ? (
         <button type="button" className="btn btn-primary btn-small" onClick={onInstall}>
-          Перезапустить
+          {t('Перезапустить')}
         </button>
       ) : null}
       <button
         type="button"
         className="btn btn-icon btn-ghost"
         onClick={onDismiss}
-        title="Скрыть"
+        title={t('Скрыть')}
       >
         <X size={17} />
       </button>

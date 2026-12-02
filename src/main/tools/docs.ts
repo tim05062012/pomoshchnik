@@ -20,7 +20,10 @@ import {
 } from 'docx'
 import ExcelJS from 'exceljs'
 import PptxGenJS from 'pptxgenjs'
+import JSZip from 'jszip'
 import { marked } from 'marked'
+import { translate } from '../../shared/i18n'
+import { cacheDir, ensureDir } from '../paths'
 import {
   ensureParent,
   fileKindOf,
@@ -35,6 +38,162 @@ const NAVY = '1F2A44'
 const ACCENT = 'B85C38'
 const MUTED = '6B665E'
 const CREAM = 'FAF7F2'
+
+async function downloadImageToCache(url: string): Promise<string | null> {
+  try {
+    const parsed = new URL(url)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
+    if (/^(localhost|127\.|10\.|192\.168\.|169\.254\.)/i.test(parsed.hostname)) return null
+    const response = await fetch(url, {
+      headers: { 'User-Agent': 'Pomoshchnik/1.0' },
+      signal: AbortSignal.timeout(25_000)
+    })
+    if (!response.ok) return null
+    const contentType = (response.headers.get('content-type') ?? '').toLowerCase()
+    if (!contentType.startsWith('image/')) return null
+    const buffer = Buffer.from(await response.arrayBuffer())
+    if (buffer.length > 15 * 1024 * 1024) return null
+    const ext = contentType.includes('png')
+      ? '.png'
+      : contentType.includes('webp')
+        ? '.webp'
+        : contentType.includes('gif')
+          ? '.gif'
+          : '.jpg'
+    const dir = ensureDir(cacheDir())
+    const file = path.join(dir, `img-${Date.now()}-${Math.random().toString(36).slice(2)}${ext}`)
+    fs.writeFileSync(file, buffer)
+    return file
+  } catch {
+    return null
+  }
+}
+
+function backupOriginal(filePath: string): string {
+  const dir = path.join(path.dirname(filePath), '.backups')
+  fs.mkdirSync(dir, { recursive: true })
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  const backup = path.join(dir, `${stamp}-${path.basename(filePath)}`)
+  fs.copyFileSync(filePath, backup)
+  return backup
+}
+
+function decodeXml(value: string): string {
+  return value
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&')
+}
+
+function encodeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
+
+async function editDocxBuffer(
+  buffer: Buffer,
+  operations: Array<Record<string, unknown>>
+): Promise<{ buffer: Buffer; replaced: number; appended: boolean }> {
+  const zip = await JSZip.loadAsync(buffer)
+  const documentFile = zip.file('word/document.xml')
+  if (!documentFile) throw new Error('В файле нет word/document.xml — это не документ Word')
+  let xml = await documentFile.async('string')
+  let replaced = 0
+  let appended = false
+
+  for (const operation of operations) {
+    const type = String(operation.type ?? '')
+
+    if (type === 'replace') {
+      const find = String(operation.find ?? '')
+      const replacement = String(operation.replace ?? '')
+      if (!find) continue
+      const all = operation.all !== false
+      const pattern = new RegExp(
+        `<w:t(\\s[^>]*)?>([\\s\\S]*?)<\\/w:t>`,
+        'g'
+      )
+      let matched = false
+      xml = xml.replace(pattern, (match, attrs, text) => {
+        if (!all && matched) return match
+        const decoded = decodeXml(text)
+        if (!decoded.includes(find)) return match
+        matched = true
+        replaced++
+        const next = all
+          ? decoded.split(find).join(replacement)
+          : decoded.replace(find, replacement)
+        return `<w:t${attrs ?? ''}>${encodeXml(next)}</w:t>`
+      })
+
+      // Запасной вариант: фраза разбита на несколько runs внутри абзаца.
+      if (!matched) {
+        xml = xml.replace(/<w:p[\s>][\s\S]*?<\/w:p>/g, (paragraph) => {
+          const texts = [...paragraph.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g)].map(
+            (m) => decodeXml(m[1])
+          )
+          const joined = texts.join('')
+          if (!joined.includes(find)) return paragraph
+          const nextText = all
+            ? joined.split(find).join(replacement)
+            : joined.replace(find, replacement)
+          let first = true
+          replaced++
+          return paragraph.replace(
+            /<w:t(\s[^>]*)?>([\s\S]*?)<\/w:t>/g,
+            (_m, attrs) => {
+              if (first) {
+                first = false
+                return `<w:t${attrs ?? ''} xml:space="preserve">${encodeXml(nextText)}</w:t>`
+              }
+              return '<w:t></w:t>'
+            }
+          )
+        })
+      }
+    }
+
+    if (type === 'append') {
+      const markdown = String(operation.content ?? '')
+      if (!markdown.trim()) continue
+      const addition = await buildDocx('', markdown)
+      const additionZip = await JSZip.loadAsync(addition)
+      const additionXml = await additionZip.file('word/document.xml')?.async('string')
+      if (!additionXml) throw new Error('Не удалось подготовить содержимое для добавления')
+      const inner =
+        /<w:body[^>]*>([\s\S]*)<\/w:body>/.exec(additionXml)?.[1]?.replace(
+          /<w:sectPr[\s\S]*?<\/w:sectPr>/g,
+          ''
+        ) ?? ''
+      if (!inner.trim()) continue
+
+      const pageBreak =
+        operation.newPage === true
+          ? '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'
+          : ''
+      if (/<w:sectPr[\s\S]*?<\/w:sectPr>/.test(xml)) {
+        xml = xml.replace(/<w:sectPr[\s\S]*?<\/w:sectPr>/, (section) => {
+          return `${pageBreak}${inner}${section}`
+        })
+      } else {
+        xml = xml.replace('</w:body>', () => `${pageBreak}${inner}</w:body>`)
+      }
+      appended = true
+    }
+  }
+
+  zip.file('word/document.xml', xml)
+  const output = await zip.generateAsync({
+    type: 'nodebuffer',
+    compression: 'DEFLATE'
+  })
+  return { buffer: output, replaced, appended }
+}
 
 function plainText(value: string): string {
   return value
@@ -466,6 +625,63 @@ interface SlideSpec {
   text?: string
   notes?: string
   imagePath?: string
+  imageUrl?: string
+  layout?: 'bullets' | 'image-right' | 'image-left' | 'full-image' | 'section' | 'quote'
+  table?: { headers?: string[]; rows?: string[][] }
+  chart?: {
+    type: 'bar' | 'line' | 'pie' | 'doughnut'
+    categories: string[]
+    series: Array<{ name: string; values: number[] }>
+  }
+}
+
+interface Palette {
+  bg: string
+  soft: string
+  ink: string
+  accent: string
+  muted: string
+  line: string
+  section: string
+}
+
+const PALETTES: Record<string, Palette> = {
+  warm: {
+    bg: 'FFFFFF',
+    soft: 'FAF7F2',
+    ink: '1F2A44',
+    accent: 'B85C38',
+    muted: '6B665E',
+    line: 'E2DCCF',
+    section: '1F2A44'
+  },
+  navy: {
+    bg: 'F7F9FC',
+    soft: 'EAF1F6',
+    ink: '14243D',
+    accent: '2F6B8F',
+    muted: '5E6B7A',
+    line: 'D6E0E8',
+    section: '14243D'
+  },
+  forest: {
+    bg: 'F7FAF6',
+    soft: 'ECF3EB',
+    ink: '1F3A2C',
+    accent: '4F7A5A',
+    muted: '5F6E63',
+    line: 'D8E3D7',
+    section: '1F3A2C'
+  },
+  minimal: {
+    bg: 'FFFFFF',
+    soft: 'F5F5F3',
+    ink: '222222',
+    accent: '777777',
+    muted: '6E6E6E',
+    line: 'E2E2E2',
+    section: '222222'
+  }
 }
 
 function addSlideFrame(
@@ -474,16 +690,18 @@ function addSlideFrame(
   title: string,
   pageNumber: number,
   total: number,
-  textWidthInches: number
+  textWidthInches: number,
+  palette: Palette,
+  footer: string
 ): void {
-  slide.background = { color: 'FFFFFF' }
+  slide.background = { color: palette.bg }
   slide.addShape(pptx.ShapeType.rect, {
     x: 0,
     y: 0,
     w: 13.333,
     h: 0.09,
-    fill: { color: ACCENT },
-    line: { color: ACCENT }
+    fill: { color: palette.accent },
+    line: { color: palette.accent }
   })
   slide.addText(title, {
     x: 0.55,
@@ -492,7 +710,7 @@ function addSlideFrame(
     h: 0.9,
     fontSize: 26,
     bold: true,
-    color: NAVY,
+    color: palette.ink,
     fontFace: 'Segoe UI Semibold',
     valign: 'middle',
     margin: 0
@@ -502,7 +720,7 @@ function addSlideFrame(
     y: 1.32,
     w: textWidthInches,
     h: 0,
-    line: { color: 'E2DCCF', width: 1 }
+    line: { color: palette.line, width: 1 }
   })
   slide.addText(`${pageNumber} / ${total}`, {
     x: 12.2,
@@ -510,17 +728,17 @@ function addSlideFrame(
     w: 0.9,
     h: 0.3,
     fontSize: 10,
-    color: '9A9388',
+    color: palette.muted,
     align: 'right',
     fontFace: 'Segoe UI'
   })
-  slide.addText('Помощник', {
+  slide.addText(footer, {
     x: 0.6,
     y: 7.05,
     w: 2.2,
     h: 0.3,
     fontSize: 9,
-    color: 'B8B1A5',
+    color: palette.muted,
     fontFace: 'Segoe UI'
   })
 }
@@ -528,12 +746,15 @@ function addSlideFrame(
 export async function buildPptx(
   title: string,
   subtitle: string,
-  slides: SlideSpec[]
+  slides: SlideSpec[],
+  theme = 'warm',
+  locale: 'ru' | 'en' = 'ru'
 ): Promise<Buffer> {
+  const palette = PALETTES[theme] ?? PALETTES.warm
   const pptx = new PptxGenJS()
   pptx.layout = 'LAYOUT_16x9'
-  pptx.author = 'Помощник'
-  pptx.company = 'Помощник'
+  pptx.author = translate(locale, 'Помощник')
+  pptx.company = translate(locale, 'Помощник')
   pptx.title = title
   pptx.subject = subtitle
   pptx.theme = {
@@ -541,25 +762,24 @@ export async function buildPptx(
     bodyFontFace: 'Segoe UI'
   }
 
-  // Титульный слайд
   const titleSlide = pptx.addSlide()
-  titleSlide.background = { color: CREAM }
+  titleSlide.background = { color: palette.soft }
   titleSlide.addShape(pptx.ShapeType.rect, {
     x: 0,
     y: 0,
     w: 0.18,
     h: 7.5,
-    fill: { color: ACCENT },
-    line: { color: ACCENT }
+    fill: { color: palette.accent },
+    line: { color: palette.accent }
   })
-  titleSlide.addText(title || 'Презентация', {
+  titleSlide.addText(title || translate(locale, 'Презентация'), {
     x: 0.9,
     y: 2.1,
     w: 11.5,
     h: 1.8,
     fontSize: 42,
     bold: true,
-    color: NAVY,
+    color: palette.ink,
     fontFace: 'Segoe UI Semibold',
     valign: 'bottom'
   })
@@ -570,7 +790,7 @@ export async function buildPptx(
       w: 10.5,
       h: 0.9,
       fontSize: 20,
-      color: MUTED,
+      color: palette.muted,
       fontFace: 'Segoe UI'
     })
   }
@@ -579,37 +799,46 @@ export async function buildPptx(
     y: 3.95,
     w: 2.2,
     h: 0,
-    line: { color: ACCENT, width: 2 }
+    line: { color: palette.accent, width: 2 }
   })
-  titleSlide.addText('Создано в приложении «Помощник»', {
+  titleSlide.addText(translate(locale, 'Создано в приложении «Помощник»'), {
     x: 0.95,
     y: 6.6,
     w: 5,
     h: 0.4,
     fontSize: 10,
-    color: 'A69E90',
+    color: palette.muted,
     fontFace: 'Segoe UI'
   })
 
   const total = slides.length + 1
 
   slides.slice(0, 60).forEach((spec, index) => {
-    const slideTitle = String(spec.title ?? `Слайд ${index + 2}`)
+    const slideTitle = String(
+      spec.title ?? translate(locale, 'Слайд {number}', { number: index + 2 })
+    )
     const bullets = (spec.bullets ?? []).map((b) => plainText(String(b))).filter(Boolean)
     const hasImage = Boolean(spec.imagePath && fs.existsSync(spec.imagePath))
-    const isSection = !bullets.length && !spec.text && !hasImage
+    const isSection =
+      spec.layout === 'section' ||
+      (!bullets.length &&
+        !spec.text &&
+        !hasImage &&
+        !spec.table &&
+        !spec.chart &&
+        spec.layout !== 'quote')
 
     const slide = pptx.addSlide()
 
     if (isSection) {
-      slide.background = { color: NAVY }
+      slide.background = { color: palette.section }
       slide.addShape(pptx.ShapeType.rect, {
         x: 0,
         y: 3.35,
         w: 2.4,
         h: 0.08,
-        fill: { color: ACCENT },
-        line: { color: ACCENT }
+        fill: { color: palette.accent },
+        line: { color: palette.accent }
       })
       slide.addText(slideTitle, {
         x: 0.9,
@@ -627,7 +856,7 @@ export async function buildPptx(
         w: 1,
         h: 0.3,
         fontSize: 10,
-        color: '8E99AE',
+        color: 'B8C0CE',
         align: 'right',
         fontFace: 'Segoe UI'
       })
@@ -635,8 +864,92 @@ export async function buildPptx(
       return
     }
 
+    if (spec.layout === 'full-image' && hasImage) {
+      slide.background = { color: palette.ink }
+      try {
+        slide.addImage({
+          path: spec.imagePath!,
+          x: 0,
+          y: 0,
+          w: 13.333,
+          h: 7.5,
+          sizing: { type: 'cover', w: 13.333, h: 7.5 }
+        })
+      } catch {
+        // ignore
+      }
+      slide.addShape(pptx.ShapeType.rect, {
+        x: 0,
+        y: 5.3,
+        w: 13.333,
+        h: 2.2,
+        fill: { color: '000000', transparency: 35 },
+        line: { color: '000000', transparency: 35 }
+      })
+      slide.addText(slideTitle, {
+        x: 0.75,
+        y: 5.55,
+        w: 11.8,
+        h: 1.2,
+        fontSize: 32,
+        bold: true,
+        color: 'FFFFFF',
+        fontFace: 'Segoe UI Semibold',
+        valign: 'middle'
+      })
+      if (spec.notes) slide.addNotes(String(spec.notes))
+      return
+    }
+
+    if (spec.layout === 'quote') {
+      slide.background = { color: palette.soft }
+      slide.addText('“', {
+        x: 0.8,
+        y: 0.5,
+        w: 1,
+        h: 1,
+        fontSize: 80,
+        color: palette.accent,
+        fontFace: 'Georgia'
+      })
+      slide.addText(String(spec.text ?? bullets.join('\n')), {
+        x: 1.2,
+        y: 2.0,
+        w: 10.9,
+        h: 3.2,
+        fontSize: 30,
+        italic: true,
+        color: palette.ink,
+        fontFace: 'Segoe UI',
+        valign: 'middle'
+      })
+      if (slideTitle) {
+        slide.addText(slideTitle, {
+          x: 1.2,
+          y: 5.5,
+          w: 10.9,
+          h: 0.6,
+          fontSize: 14,
+          color: palette.muted,
+          fontFace: 'Segoe UI'
+        })
+      }
+      if (spec.notes) slide.addNotes(String(spec.notes))
+      return
+    }
+
+    const imageLeft = hasImage && spec.layout === 'image-left'
     const textWidth = hasImage ? 6.2 : 11.9
-    addSlideFrame(pptx, slide, slideTitle, index + 2, total, textWidth)
+    addSlideFrame(
+      pptx,
+      slide,
+      slideTitle,
+      index + 2,
+      total,
+      textWidth,
+      palette,
+      translate(locale, 'Помощник')
+    )
 
     let y = 1.6
     let contentHeight = 4.9
@@ -645,16 +958,19 @@ export async function buildPptx(
       try {
         slide.addImage({
           path: spec.imagePath!,
-          x: 6.95,
+          x: imageLeft ? 0.55 : 6.95,
           y: 1.6,
           w: 5.8,
           h: 4.9,
           sizing: { type: 'contain', w: 5.8, h: 4.9 }
         })
+        y = 1.6
       } catch {
-        // если картинка не подошла — просто не вставляем
+        // ignore
       }
     }
+
+    const textX = imageLeft ? 6.9 : 0.75
 
     if (bullets.length) {
       const fontSize = bullets.length <= 4 ? 20 : bullets.length <= 7 ? 18 : 16
@@ -665,35 +981,94 @@ export async function buildPptx(
             bullet: { indent: 18 },
             breakLine: true,
             fontSize,
-            color: '2E2B27',
+            color: palette.ink,
             fontFace: 'Segoe UI',
             paraSpaceAfter: 10
           }
         })),
         {
-          x: 0.75,
+          x: textX,
           y,
           w: textWidth,
-          h: contentHeight,
+          h: spec.table || spec.chart ? 1.9 : contentHeight,
           valign: 'top',
           margin: 0
         }
       )
-      y += 0.2
+      y += spec.table || spec.chart ? 1.9 : 0.2
     }
 
-    if (spec.text) {
+    if (spec.text && !bullets.length && !spec.table && !spec.chart) {
       slide.addText(String(spec.text), {
-        x: 0.75,
-        y: bullets.length ? 5.8 : 1.7,
+        x: textX,
+        y: 1.7,
         w: textWidth,
-        h: bullets.length ? 1.1 : 4.7,
-        fontSize: 14,
-        color: MUTED,
+        h: 4.7,
+        fontSize: 15,
+        color: palette.muted,
         fontFace: 'Segoe UI',
         valign: 'top',
         margin: 0
       })
+    }
+
+    if (spec.table) {
+      const rows = [
+        (spec.table.headers ?? []).map((cell) => String(cell)),
+        ...(spec.table.rows ?? []).map((row) => row.map((cell) => String(cell)))
+      ].filter((row) => row.length)
+      if (rows.length) {
+        const tableRows = rows.map((row, rowIndex) =>
+          row.map((cell) => ({
+            text: cell,
+            options: {
+              bold: rowIndex === 0,
+              color: palette.ink,
+              fill: { color: rowIndex === 0 ? palette.soft : palette.bg },
+              fontSize: rows.length > 8 ? 10 : 12
+            }
+          }))
+        )
+        slide.addTable(tableRows, {
+          x: imageLeft ? 6.9 : 0.75,
+          y,
+          w: textWidth,
+          border: { type: 'solid', pt: 0.5, color: palette.line },
+          valign: 'middle',
+          autoPage: false
+        })
+      }
+    }
+
+    if (spec.chart && spec.chart.series?.length) {
+      const chartType = (
+        {
+          bar: 'bar',
+          line: 'line',
+          pie: 'pie',
+          doughnut: 'doughnut'
+        } as const
+      )[spec.chart.type]
+      const data = spec.chart.series.map((series) => ({
+        name: series.name,
+        labels: spec.chart!.categories,
+        values: series.values
+      }))
+      try {
+        slide.addChart(chartType as any, data, {
+          x: imageLeft ? 6.9 : 0.75,
+          y,
+          w: textWidth,
+          h: 3.0,
+          showLegend: true,
+          legendPos: 'b',
+          catAxisLabelColor: palette.muted,
+          valAxisLabelColor: palette.muted,
+          chartColors: [palette.accent, palette.section, 'C9A227', '7A9E7E', '8E6C88']
+        })
+      } catch {
+        // ignore unsupported chart
+      }
     }
 
     if (spec.notes) slide.addNotes(String(spec.notes))
@@ -737,7 +1112,10 @@ export const docTools: ToolDefinition[] = [
       required: ['path', 'title', 'content'],
       additionalProperties: false
     },
-    label: (args) => `Создаю документ «${path.basename(String(args.path ?? ''))}»`,
+    label: (args, locale) =>
+      translate(locale, 'Создаю документ «{name}»', {
+        name: path.basename(String(args.path ?? ''))
+      }),
     run: async (args, ctx) => {
       try {
         const target = uniquePath(
@@ -792,7 +1170,10 @@ export const docTools: ToolDefinition[] = [
       required: ['path', 'sheets'],
       additionalProperties: false
     },
-    label: (args) => `Создаю таблицу «${path.basename(String(args.path ?? ''))}»`,
+    label: (args, locale) =>
+      translate(locale, 'Создаю таблицу «{name}»', {
+        name: path.basename(String(args.path ?? ''))
+      }),
     run: async (args, ctx) => {
       try {
         const target = uniquePath(
@@ -834,6 +1215,11 @@ export const docTools: ToolDefinition[] = [
         path: { type: 'string', description: 'Имя файла, например «Презентация.pptx».' },
         title: { type: 'string', description: 'Название презентации.' },
         subtitle: { type: 'string', description: 'Подзаголовок на титульном слайде.' },
+        theme: {
+          type: 'string',
+          enum: ['warm', 'navy', 'forest', 'minimal'],
+          description: 'Цветовая тема: warm, navy, forest или minimal.'
+        },
         slides: {
           type: 'array',
           description: 'Слайды презентации.',
@@ -854,6 +1240,49 @@ export const docTools: ToolDefinition[] = [
               imagePath: {
                 type: 'string',
                 description: 'Путь к картинке внутри рабочей папки (необязательно).'
+              },
+              imageUrl: {
+                type: 'string',
+                description: 'Прямая ссылка на картинку для слайда (необязательно).'
+              },
+              layout: {
+                type: 'string',
+                enum: ['bullets', 'image-right', 'image-left', 'full-image', 'section', 'quote'],
+                description: 'Макет слайда.'
+              },
+              table: {
+                type: 'object',
+                properties: {
+                  headers: { type: 'array', items: { type: 'string' } },
+                  rows: {
+                    type: 'array',
+                    items: { type: 'array', items: { type: 'string' } }
+                  }
+                },
+                description: 'Таблица на слайде (необязательно).'
+              },
+              chart: {
+                type: 'object',
+                properties: {
+                  type: {
+                    type: 'string',
+                    enum: ['bar', 'line', 'pie', 'doughnut']
+                  },
+                  categories: { type: 'array', items: { type: 'string' } },
+                  series: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      properties: {
+                        name: { type: 'string' },
+                        values: { type: 'array', items: { type: 'number' } }
+                      },
+                      required: ['name', 'values']
+                    }
+                  }
+                },
+                required: ['type', 'categories', 'series'],
+                description: 'Диаграмма на слайде (необязательно).'
               }
             },
             required: ['title'],
@@ -864,7 +1293,10 @@ export const docTools: ToolDefinition[] = [
       required: ['path', 'title', 'slides'],
       additionalProperties: false
     },
-    label: (args) => `Создаю презентацию «${path.basename(String(args.path ?? ''))}»`,
+    label: (args, locale) =>
+      translate(locale, 'Создаю презентацию «{name}»', {
+        name: path.basename(String(args.path ?? ''))
+      }),
     run: async (args, ctx) => {
       try {
         const target = uniquePath(
@@ -874,7 +1306,8 @@ export const docTools: ToolDefinition[] = [
         const title = String(args.title ?? 'Презентация')
         const subtitle = String(args.subtitle ?? '')
         const rawSlides = Array.isArray(args.slides) ? args.slides : []
-        const slides: SlideSpec[] = rawSlides.map((slide: any) => {
+        const slides: SlideSpec[] = []
+        for (const slide of rawSlides as any[]) {
           let imagePath: string | undefined
           if (typeof slide.imagePath === 'string' && slide.imagePath.trim()) {
             try {
@@ -884,20 +1317,77 @@ export const docTools: ToolDefinition[] = [
               imagePath = undefined
             }
           }
-          return {
+          if (!imagePath && typeof slide.imageUrl === 'string' && slide.imageUrl.trim()) {
+            imagePath = (await downloadImageToCache(slide.imageUrl.trim())) ?? undefined
+          }
+          slides.push({
             title: String(slide.title ?? ''),
             bullets: Array.isArray(slide.bullets)
               ? slide.bullets.map((b: unknown) => String(b))
               : [],
             text: slide.text ? String(slide.text) : undefined,
             notes: slide.notes ? String(slide.notes) : undefined,
-            imagePath
-          }
-        })
-        const buffer = await buildPptx(title, subtitle, slides)
+            imagePath,
+            layout:
+              slide.layout === 'image-right' ||
+              slide.layout === 'image-left' ||
+              slide.layout === 'full-image' ||
+              slide.layout === 'section' ||
+              slide.layout === 'quote' ||
+              slide.layout === 'bullets'
+                ? slide.layout
+                : undefined,
+            table:
+              slide.table && typeof slide.table === 'object'
+                ? {
+                    headers: Array.isArray(slide.table.headers)
+                      ? slide.table.headers.map(String)
+                      : [],
+                    rows: Array.isArray(slide.table.rows)
+                      ? slide.table.rows.map((row: unknown[]) =>
+                          Array.isArray(row) ? row.map(String) : []
+                        )
+                      : []
+                  }
+                : undefined,
+            chart:
+              slide.chart && typeof slide.chart === 'object'
+                ? {
+                    type:
+                      slide.chart.type === 'line' ||
+                      slide.chart.type === 'pie' ||
+                      slide.chart.type === 'doughnut'
+                        ? slide.chart.type
+                        : 'bar',
+                    categories: Array.isArray(slide.chart.categories)
+                      ? slide.chart.categories.map(String)
+                      : [],
+                    series: Array.isArray(slide.chart.series)
+                      ? slide.chart.series.map((item: any) => ({
+                          name: String(item.name ?? ''),
+                          values: Array.isArray(item.values)
+                            ? item.values.map((value: unknown) => Number(value) || 0)
+                            : []
+                        }))
+                      : []
+                  }
+                : undefined
+          })
+        }
+        const theme =
+          args.theme === 'navy' ||
+          args.theme === 'forest' ||
+          args.theme === 'minimal'
+            ? args.theme
+            : 'warm'
+        const buffer = await buildPptx(title, subtitle, slides, theme, ctx.locale)
         fs.writeFileSync(target, buffer)
         return ok(
-          `Презентация создана: «${relativeDisplay(ctx, target)}» (${formatBytes(buffer.length)}, слайдов: ${slides.length + 1}).`,
+          translate(ctx.locale, 'Презентация создана: «{name}» ({size}, слайдов: {slides}).', {
+            name: relativeDisplay(ctx, target),
+            size: formatBytes(buffer.length),
+            slides: slides.length + 1
+          }),
           target,
           ctx
         )
@@ -907,6 +1397,240 @@ export const docTools: ToolDefinition[] = [
           summary: `Не удалось создать презентацию: ${
             error instanceof Error ? error.message : String(error)
           }`
+        }
+      }
+    }
+  },
+  {
+    name: 'edit_document',
+    description:
+      'Edit an existing Word (.docx) document: replace text or append new Markdown content to the end. Creates a backup in the .backups folder first. Use this instead of recreating the document when the user asks to change an existing file.',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Path to the existing .docx file' },
+        operations: {
+          type: 'array',
+          description:
+            'Edit operations. replace: find and replace text. append: add Markdown content at the end.',
+          items: {
+            type: 'object',
+            properties: {
+              type: { type: 'string', enum: ['replace', 'append'] },
+              find: { type: 'string', description: 'Text to find (replace)' },
+              replace: { type: 'string', description: 'Replacement text (replace)' },
+              all: {
+                type: 'boolean',
+                description: 'Replace all occurrences, default true'
+              },
+              content: {
+                type: 'string',
+                description: 'Markdown content to append (append)'
+              },
+              newPage: {
+                type: 'boolean',
+                description: 'Start appended content on a new page'
+              }
+            },
+            required: ['type'],
+            additionalProperties: false
+          }
+        }
+      },
+      required: ['path', 'operations'],
+      additionalProperties: false
+    },
+    label: (args, locale) =>
+      translate(locale, 'Редактирую документ «{name}»', {
+        name: path.basename(String(args.path ?? ''))
+      }),
+    run: async (args, ctx) => {
+      try {
+        const target = resolveSafePath(ctx, args.path)
+        if (!fs.existsSync(target)) {
+          return { ok: false, summary: translate(ctx.locale, 'Файл не найден') }
+        }
+        if (path.extname(target).toLowerCase() !== '.docx') {
+          return {
+            ok: false,
+            summary: translate(ctx.locale, 'Редактирование поддерживается только для файлов .docx')
+          }
+        }
+        backupOriginal(target)
+        const buffer = fs.readFileSync(target)
+        const operations = Array.isArray(args.operations)
+          ? (args.operations as Array<Record<string, unknown>>)
+          : []
+        const result = await editDocxBuffer(buffer, operations)
+        fs.writeFileSync(target, result.buffer)
+        const stat = fs.statSync(target)
+        return {
+          ok: true,
+          summary: translate(
+            ctx.locale,
+            'Документ изменён: «{name}» (замен: {replaced}, добавлено: {appended}).',
+            {
+              name: relativeDisplay(ctx, target),
+              replaced: result.replaced,
+              appended: result.appended ? (ctx.locale === 'en' ? 'yes' : 'да') : ctx.locale === 'en' ? 'no' : 'нет'
+            }
+          ),
+          files: [
+            {
+              path: target,
+              name: path.basename(target),
+              kind: 'docx',
+              size: stat.size
+            }
+          ]
+        }
+      } catch (error) {
+        return {
+          ok: false,
+          summary: translate(ctx.locale, 'Не удалось изменить документ: {error}', {
+            error: error instanceof Error ? error.message : String(error)
+          })
+        }
+      }
+    }
+  },
+  {
+    name: 'edit_spreadsheet',
+    description:
+      'Edit an existing Excel (.xlsx) spreadsheet: set cells, write ranges, add rows, add/rename/delete sheets. Creates a backup in the .backups folder first.',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Path to the existing .xlsx file' },
+        operations: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              type: {
+                type: 'string',
+                enum: ['set', 'setRange', 'addRows', 'addSheet', 'renameSheet', 'deleteSheet']
+              },
+              sheet: { type: 'string', description: 'Sheet name (default: first sheet)' },
+              cell: { type: 'string', description: 'Cell address, for example B2' },
+              value: { description: 'Value for set' },
+              start: { type: 'string', description: 'Top-left cell for setRange' },
+              values: {
+                type: 'array',
+                items: { type: 'array', items: {} },
+                description: 'Rows for setRange'
+              },
+              rows: {
+                type: 'array',
+                items: { type: 'array', items: {} },
+                description: 'Rows for addRows'
+              },
+              name: { type: 'string', description: 'Sheet name for addSheet' },
+              from: { type: 'string', description: 'Current sheet name for renameSheet' },
+              to: { type: 'string', description: 'New sheet name for renameSheet' }
+            },
+            required: ['type'],
+            additionalProperties: false
+          }
+        }
+      },
+      required: ['path', 'operations'],
+      additionalProperties: false
+    },
+    label: (args, locale) =>
+      translate(locale, 'Редактирую таблицу «{name}»', {
+        name: path.basename(String(args.path ?? ''))
+      }),
+    run: async (args, ctx) => {
+      try {
+        const target = resolveSafePath(ctx, args.path)
+        if (!fs.existsSync(target)) {
+          return { ok: false, summary: translate(ctx.locale, 'Файл не найден') }
+        }
+        if (path.extname(target).toLowerCase() !== '.xlsx') {
+          return {
+            ok: false,
+            summary: translate(ctx.locale, 'Редактирование поддерживается только для файлов .xlsx')
+          }
+        }
+        backupOriginal(target)
+        const workbook = new ExcelJS.Workbook()
+        await workbook.xlsx.load(fs.readFileSync(target) as unknown as ArrayBuffer)
+        const operations = Array.isArray(args.operations)
+          ? (args.operations as Array<Record<string, unknown>>)
+          : []
+
+        for (const operation of operations) {
+          const type = String(operation.type ?? '')
+          const sheetName = operation.sheet ? String(operation.sheet) : ''
+          const worksheet =
+            (sheetName && workbook.getWorksheet(sheetName)) ||
+            (sheetName
+              ? workbook.addWorksheet(sheetName)
+              : workbook.worksheets[0] ?? workbook.addWorksheet('Sheet1'))
+
+          if (type === 'set') {
+            const cell = worksheet.getCell(String(operation.cell ?? 'A1'))
+            const value = operation.value
+            if (typeof value === 'string' && value.startsWith('=') && value.length > 1) {
+              cell.value = { formula: value.slice(1) }
+            } else {
+              cell.value = value as ExcelJS.CellValue
+            }
+          } else if (type === 'setRange') {
+            const start = worksheet.getCell(String(operation.start ?? 'A1'))
+            const rows = Array.isArray(operation.values) ? operation.values : []
+            rows.forEach((row, rowOffset) => {
+              if (!Array.isArray(row)) return
+              row.forEach((value, colOffset) => {
+                worksheet.getCell(start.row + rowOffset, start.col + colOffset).value =
+                  value as ExcelJS.CellValue
+              })
+            })
+          } else if (type === 'addRows') {
+            const rows = Array.isArray(operation.rows) ? operation.rows : []
+            for (const row of rows) {
+              if (Array.isArray(row)) worksheet.addRow(row)
+            }
+          } else if (type === 'addSheet') {
+            const name = String(operation.name ?? 'Sheet')
+            if (!workbook.getWorksheet(name)) workbook.addWorksheet(name)
+          } else if (type === 'renameSheet') {
+            const from = String(operation.from ?? '')
+            const to = String(operation.to ?? '')
+            const source = workbook.getWorksheet(from)
+            if (source && to) source.name = to
+          } else if (type === 'deleteSheet') {
+            const name = String(operation.name ?? '')
+            const source = name ? workbook.getWorksheet(name) : undefined
+            if (source) workbook.removeWorksheet(source.id)
+          }
+        }
+
+        const buffer = Buffer.from(await workbook.xlsx.writeBuffer())
+        fs.writeFileSync(target, buffer)
+        const stat = fs.statSync(target)
+        return {
+          ok: true,
+          summary: translate(ctx.locale, 'Таблица изменена: «{name}» ({size}).', {
+            name: relativeDisplay(ctx, target),
+            size: formatBytes(stat.size)
+          }),
+          files: [
+            {
+              path: target,
+              name: path.basename(target),
+              kind: 'xlsx',
+              size: stat.size
+            }
+          ]
+        }
+      } catch (error) {
+        return {
+          ok: false,
+          summary: translate(ctx.locale, 'Не удалось изменить таблицу: {error}', {
+            error: error instanceof Error ? error.message : String(error)
+          })
         }
       }
     }
