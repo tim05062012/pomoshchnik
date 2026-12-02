@@ -1,0 +1,178 @@
+import { app, BrowserWindow, Menu, session, shell } from 'electron'
+import type { MenuItemConstructorOptions } from 'electron'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { registerIpc } from './ipc'
+import { getSettings } from './settings'
+import { mcpManager } from './mcp'
+import { initUpdater, isInstallingUpdate } from './updater'
+
+app.setName('pomoshchnik')
+
+if (process.env.POMOSHCHNIK_USER_DATA) {
+  app.setPath('userData', process.env.POMOSHCHNIK_USER_DATA)
+}
+if (process.env.POMOSHCHNIK_DEBUG_PORT) {
+  app.commandLine.appendSwitch('remote-debugging-port', process.env.POMOSHCHNIK_DEBUG_PORT)
+}
+
+let mainWindow: BrowserWindow | null = null
+let quitting = false
+
+function installMenu(): void {
+  const viewSubmenu: MenuItemConstructorOptions[] = [
+    { role: 'resetZoom', label: 'Обычный масштаб' },
+    { role: 'zoomIn', label: 'Увеличить' },
+    { role: 'zoomOut', label: 'Уменьшить' }
+  ]
+  if (!app.isPackaged) {
+    viewSubmenu.push(
+      { type: 'separator' },
+      { role: 'reload', label: 'Обновить' },
+      { role: 'toggleDevTools', label: 'Инструменты разработчика' }
+    )
+  }
+
+  const template: MenuItemConstructorOptions[] = [
+    {
+      label: 'Файл',
+      submenu: [{ role: 'quit', label: 'Выход' }]
+    },
+    {
+      label: 'Правка',
+      submenu: [
+        { role: 'undo', label: 'Отменить' },
+        { role: 'redo', label: 'Повторить' },
+        { type: 'separator' },
+        { role: 'cut', label: 'Вырезать' },
+        { role: 'copy', label: 'Копировать' },
+        { role: 'paste', label: 'Вставить' },
+        { role: 'selectAll', label: 'Выделить всё' }
+      ]
+    },
+    {
+      label: 'Вид',
+      submenu: viewSubmenu
+    },
+    {
+      label: 'Окно',
+      submenu: [
+        { role: 'minimize', label: 'Свернуть' },
+        { role: 'close', label: 'Закрыть' }
+      ]
+    }
+  ]
+
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+}
+
+function createWindow(): void {
+  const iconPath = app.isPackaged
+    ? join(process.resourcesPath, 'icon.png')
+    : join(__dirname, '../../build/icon.png')
+
+  mainWindow = new BrowserWindow({
+    width: 1280,
+    height: 860,
+    minWidth: 940,
+    minHeight: 640,
+    show: false,
+    title: 'Помощник',
+    backgroundColor: '#f7f3ec',
+    icon: existsSync(iconPath) ? iconPath : undefined,
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      spellcheck: true
+    }
+  })
+
+  mainWindow.once('ready-to-show', () => {
+    mainWindow?.show()
+  })
+
+  mainWindow.on('closed', () => {
+    mainWindow = null
+  })
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/i.test(url)) void shell.openExternal(url)
+    return { action: 'deny' }
+  })
+
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    const current = mainWindow?.webContents.getURL() ?? ''
+    if (url !== current) {
+      event.preventDefault()
+      if (/^https?:/i.test(url)) void shell.openExternal(url)
+    }
+  })
+
+  mainWindow.webContents.on('will-attach-webview', (event) => {
+    event.preventDefault()
+  })
+
+  const devUrl = process.env['ELECTRON_RENDERER_URL']
+  if (devUrl) {
+    void mainWindow.loadURL(devUrl)
+  } else {
+    void mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
+  }
+}
+
+const gotLock = app.requestSingleInstanceLock()
+if (!gotLock) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.focus()
+    }
+  })
+
+  app.setAppUserModelId('ru.pomoshchnik.app')
+
+  app.whenReady().then(() => {
+    installMenu()
+
+    session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
+      callback(false)
+    })
+
+    registerIpc()
+    createWindow()
+    initUpdater()
+
+    const settings = getSettings()
+    void mcpManager.sync(settings.mcpServers).catch((error) => {
+      console.error('Не удалось подключить MCP-серверы:', error)
+    })
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    })
+  })
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit()
+  })
+
+  app.on('before-quit', (event) => {
+    if (isInstallingUpdate()) return
+    if (quitting) return
+    quitting = true
+    event.preventDefault()
+    const finish = (): void => {
+      app.quit()
+    }
+    const timer = setTimeout(finish, 2500)
+    void mcpManager.closeAll().finally(() => {
+      clearTimeout(timer)
+      finish()
+    })
+  })
+}

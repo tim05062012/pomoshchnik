@@ -1,0 +1,191 @@
+export type AttachmentKind = 'image' | 'pdf' | 'docx' | 'xlsx' | 'pptx' | 'text' | 'other'
+
+export type FileKind = 'docx' | 'xlsx' | 'pptx' | 'pdf' | 'text' | 'image' | 'other'
+
+export interface AttachmentRef {
+  id: string
+  name: string
+  path: string
+  size: number
+  kind: AttachmentKind
+  mime: string
+  extractedText?: string
+  truncated?: boolean
+  error?: string
+  width?: number
+  height?: number
+}
+
+export interface GeneratedFile {
+  path: string
+  name: string
+  kind: FileKind
+  size?: number
+}
+
+export interface ToolCallView {
+  id: string
+  name: string
+  label: string
+  args?: unknown
+  status: 'running' | 'done' | 'error'
+  summary?: string
+  details?: string
+  files?: GeneratedFile[]
+  startedAt: number
+  finishedAt?: number
+}
+
+export interface ChatMessage {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  createdAt: number
+  attachments?: AttachmentRef[]
+  toolCalls?: ToolCallView[]
+  error?: string
+  aborted?: boolean
+}
+
+export interface ConversationMeta {
+  id: string
+  title: string
+  createdAt: number
+  updatedAt: number
+  messageCount: number
+}
+
+export interface Conversation extends ConversationMeta {
+  messages: ChatMessage[]
+}
+
+export type ProviderPresetId =
+  | 'openai'
+  | 'openrouter'
+  | 'deepseek'
+  | 'gemini'
+  | 'anthropic'
+  | 'groq'
+  | 'mistral'
+  | 'ollama'
+  | 'custom'
+
+export interface ProviderPreset {
+  id: ProviderPresetId
+  name: string
+  baseUrl: string
+  models: string[]
+  keyUrl?: string
+  hint?: string
+  requiresKey: boolean
+}
+
+export interface ProviderSettings {
+  presetId: ProviderPresetId
+  baseUrl: string
+  apiKey: string
+  model: string
+  temperature: number
+}
+
+export interface SearchSettings {
+  tavilyKey: string
+  braveKey: string
+  searxUrl: string
+}
+
+export interface McpServerSettings {
+  id: string
+  name: string
+  enabled: boolean
+  transport: 'stdio' | 'http' | 'sse'
+  command?: string
+  args?: string[]
+  env?: Record<string, string>
+  url?: string
+  headers?: Record<string, string>
+}
+
+export interface UiSettings {
+  fontSize: 'normal' | 'large'
+  theme: 'light' | 'dark'
+}
+
+export interface AppSettings {
+  provider: ProviderSettings
+  search: SearchSettings
+  workspace: string
+  mcpServers: McpServerSettings[]
+  ui: UiSettings
+  onboardingDone: boolean
+}
+
+export interface McpServerStatus {
+  id: string
+  name: string
+  connected: boolean
+  toolCount: number
+  tools: string[]
+  error?: string
+}
+
+export type AgentEvent =
+  | { type: 'start' }
+  | { type: 'status'; text: string }
+  | { type: 'text-delta'; text: string }
+  | { type: 'reasoning-delta'; text: string }
+  | { type: 'tool-start'; call: ToolCallView }
+  | { type: 'tool-end'; call: ToolCallView }
+  | { type: 'step'; index: number }
+  | { type: 'done'; message: ChatMessage; conversation: ConversationMeta }
+  | { type: 'error'; message: string }
+  | { type: 'aborted'; message?: ChatMessage }
+
+export interface SendMessagePayload {
+  conversationId: string
+  text: string
+  attachments: AttachmentRef[]
+}
+
+export interface ProviderTestResult {
+  ok: boolean
+  message: string
+  model?: string
+  latencyMs?: number
+}
+
+export interface AppInfo {
+  version: string
+  platform: string
+  userData: string
+  workspace: string
+  hasKey: boolean
+}
+
+export type UpdateState =
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'downloading'
+  | 'downloaded'
+  | 'none'
+  | 'error'
+  | 'unsupported'
+
+export interface UpdateStatus {
+  state: UpdateState
+  version?: string
+  percent?: number
+  message?: string
+  checkedAt?: number
+}
+
+export interface AgentEventEnvelope {
+  conversationId: string
+  event: AgentEvent
+}
+
+export interface SendMessageResult {
+  ok: boolean
+  error?: string
+}

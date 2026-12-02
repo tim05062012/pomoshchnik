@@ -1,0 +1,246 @@
+import { spawn } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { chromium } from 'playwright-core'
+
+const root = process.cwd()
+const profile = path.join(os.tmpdir(), 'opencode', 'pomoshchnik-packaged')
+const workspace = path.join(profile, 'workspace')
+const screenshots = path.join(profile, 'screenshots')
+const exePath = path.join(root, 'release', 'win-unpacked', 'Помощник.exe')
+const port = 18081
+const debugPort = 9223
+
+if (!fs.existsSync(exePath)) throw new Error(`Нет собранного приложения: ${exePath}`)
+
+fs.rmSync(profile, { recursive: true, force: true })
+fs.mkdirSync(workspace, { recursive: true })
+fs.mkdirSync(screenshots, { recursive: true })
+
+fs.writeFileSync(
+  path.join(profile, 'settings.json'),
+  JSON.stringify(
+    {
+      provider: {
+        presetId: 'custom',
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        apiKey: 'test-key',
+        model: 'mock-model',
+        temperature: 0.4
+      },
+      search: { tavilyKey: '', braveKey: '', searxUrl: '' },
+      workspace,
+      mcpServers: [],
+      ui: { fontSize: 'normal', theme: 'light' },
+      onboardingDone: true
+    },
+    null,
+    2
+  )
+)
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+async function waitFor(url, timeoutMs = 60_000) {
+  const started = Date.now()
+  while (Date.now() - started < timeoutMs) {
+    try {
+      const response = await fetch(url)
+      if (response.ok) return true
+    } catch {
+      // not yet
+    }
+    await wait(500)
+  }
+  return false
+}
+
+const mock = spawn(process.execPath, [path.join(root, 'scripts', 'mock-openai.mjs')], {
+  cwd: root,
+  env: { ...process.env, MOCK_PORT: String(port) },
+  stdio: ['ignore', 'pipe', 'pipe']
+})
+mock.stdout.on('data', (data) => process.stdout.write(`[mock] ${data}`))
+mock.stderr.on('data', (data) => process.stderr.write(`[mock] ${data}`))
+
+const appProcess = spawn(exePath, [], {
+  cwd: path.dirname(exePath),
+  env: {
+    ...process.env,
+    POMOSHCHNIK_USER_DATA: profile,
+    POMOSHCHNIK_DEBUG_PORT: String(debugPort),
+    POMOSHCHNIK_DISABLE_UPDATES: '1'
+  },
+  stdio: ['ignore', 'pipe', 'pipe']
+})
+appProcess.stdout.on('data', (data) => process.stdout.write(`[app] ${data}`))
+appProcess.stderr.on('data', (data) => process.stderr.write(`[app] ${data}`))
+
+let browser
+try {
+  if (!(await waitFor(`http://127.0.0.1:${port}/v1/models`, 20_000))) {
+    throw new Error('Мок-сервер не запустился')
+  }
+  if (!(await waitFor(`http://127.0.0.1:${debugPort}/json/version`, 60_000))) {
+    throw new Error('Упакованное приложение не запустилось')
+  }
+
+  browser = await chromium.connectOverCDP(`http://127.0.0.1:${debugPort}`)
+  const pages = browser.contexts().flatMap((context) => context.pages())
+  let page = null
+  for (const candidate of pages) {
+    try {
+      await candidate.waitForSelector('.app', { timeout: 15_000 })
+      page = candidate
+      break
+    } catch {
+      // другая страница
+    }
+  }
+  if (!page) throw new Error('Интерфейс не найден')
+
+  page.on('console', (message) => {
+    if (message.type() === 'error') console.log('[console error]', message.text())
+  })
+  page.on('pageerror', (error) => console.log('[page error]', error.message))
+
+  if (!(await page.locator('.empty-state').count())) {
+    await page.waitForSelector('.empty-state', { timeout: 20_000 })
+  }
+  await page.screenshot({ path: path.join(screenshots, 'packaged-empty.png') })
+
+  await page.fill('.composer-input', 'Сделай PDF с инструкцией')
+  await page.click('.send-button')
+  await page.waitForFunction(() => document.body.innerText.includes('PDF создан'), null, {
+    timeout: 90_000
+  })
+  await wait(700)
+  await page.screenshot({ path: path.join(screenshots, 'packaged-pdf.png') })
+
+  const pdf = fs.readdirSync(workspace).find((name) => name.endsWith('.pdf'))
+  console.log('workspace:', fs.readdirSync(workspace))
+  if (!pdf) throw new Error('PDF не создан в упакованной версии')
+  if (fs.statSync(path.join(workspace, pdf)).size < 1000) {
+    throw new Error('PDF в упакованной версии слишком маленький')
+  }
+
+  // Читаем созданный PDF обратно: проверяет распаковку PDF-движка внутри asar.
+  await page.fill('.composer-input', 'Прочитай PDF и скажи, что внутри')
+  await page.click('.send-button')
+  await page.waitForFunction(
+    () => document.body.innerText.includes('PDF прочитан'),
+    null,
+    { timeout: 90_000 }
+  )
+  await wait(500)
+  await page.screenshot({ path: path.join(screenshots, 'packaged-read-pdf.png') })
+
+  // Прикрепляем PDF через IPC и проверяем, что текст извлёкся и сохранился в беседе.
+  const attachmentTest = await page.evaluate(async (pdfPath) => {
+    const conversation = await window.api.createConversation()
+    const added = await window.api.addFiles(conversation.id, [pdfPath])
+    const sent = await window.api.sendMessage({
+      conversationId: conversation.id,
+      text: 'Что внутри этого файла?',
+      attachments: added.added
+    })
+    return { conversationId: conversation.id, added, sent }
+  }, path.join(workspace, pdf))
+
+  if (!attachmentTest.added.added.length) throw new Error('Файл не прикрепился')
+  if (attachmentTest.added.added[0].kind !== 'pdf') throw new Error('Тип вложения определён неверно')
+  if (!attachmentTest.sent.ok) throw new Error('Сообщение с вложением не отправилось')
+
+  await page.waitForFunction(
+    async (conversationId) => {
+      const conversation = await window.api.getConversation(conversationId)
+      return Boolean(conversation?.messages.some((message) => message.role === 'assistant'))
+    },
+    attachmentTest.conversationId,
+    { timeout: 90_000 }
+  )
+
+  const attachmentConversation = await page.evaluate(
+    (conversationId) => window.api.getConversation(conversationId),
+    attachmentTest.conversationId
+  )
+  const attachment = attachmentConversation?.messages[0]?.attachments?.[0]
+  if (!attachment?.extractedText?.includes('Проверка PDF')) {
+    throw new Error('Текст из прикреплённого PDF не извлёкся')
+  }
+  console.log('attachment extraction OK:', attachment.extractedText.slice(0, 60))
+
+  // Проверяем изображение: nativeImage должен определить размеры.
+  const imageTest = await page.evaluate(async (imagePath) => {
+    const conversation = await window.api.createConversation()
+    const added = await window.api.addFiles(conversation.id, [imagePath])
+    const sent = await window.api.sendMessage({
+      conversationId: conversation.id,
+      text: 'Опиши картинку',
+      attachments: added.added
+    })
+    return { conversationId: conversation.id, added, sent }
+  }, path.join(root, 'build', 'icon.png'))
+
+  if (!imageTest.added.added.length) throw new Error('Картинка не прикрепилась')
+  if (imageTest.added.added[0].kind !== 'image') throw new Error('Картинка определена неверно')
+
+  await page.waitForFunction(
+    async (conversationId) => {
+      const conversation = await window.api.getConversation(conversationId)
+      return Boolean(conversation?.messages.some((message) => message.role === 'assistant'))
+    },
+    imageTest.conversationId,
+    { timeout: 90_000 }
+  )
+
+  const imageConversation = await page.evaluate(
+    (conversationId) => window.api.getConversation(conversationId),
+    imageTest.conversationId
+  )
+  const image = imageConversation?.messages[0]?.attachments?.[0]
+  if (!image?.width || !image?.height) throw new Error('Размеры картинки не определились')
+  console.log('image attachment OK:', image.width, 'x', image.height)
+
+  // Проверяем, что ключи поиска шифруются на диске и расшифровываются обратно.
+  await page.evaluate(async () => {
+    await window.api.saveSettings({
+      search: { tavilyKey: 'tvly-secret-123', braveKey: 'brave-secret-123' }
+    })
+  })
+  const rawSettings = fs.readFileSync(path.join(profile, 'settings.json'), 'utf8')
+  if (rawSettings.includes('tvly-secret-123') || rawSettings.includes('brave-secret-123')) {
+    throw new Error('Ключи поиска хранятся в открытом виде')
+  }
+  const loadedSettings = await page.evaluate(() => window.api.getSettings())
+  if (loadedSettings.search.tavilyKey !== 'tvly-secret-123') {
+    throw new Error('Ключ Tavily не расшифровался обратно')
+  }
+  console.log('search keys encryption OK')
+
+  console.log('PACKAGED SMOKE OK. Screenshots:', screenshots)
+} catch (error) {
+  console.error('PACKAGED SMOKE FAIL:', error)
+  if (browser) {
+    for (const context of browser.contexts()) {
+      for (const page of context.pages()) {
+        try {
+          await page.screenshot({ path: path.join(screenshots, 'failure.png') })
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+  process.exitCode = 1
+} finally {
+  if (browser) await browser.close().catch(() => {})
+  try {
+    spawn('taskkill', ['/PID', String(appProcess.pid), '/T', '/F'], { stdio: 'ignore' })
+  } catch {
+    // ignore
+  }
+  mock.kill()
+  await wait(1000)
+}

@@ -1,0 +1,53 @@
+{
+  "name": "pomoshchnik",
+  "version": "0.1.0",
+  "description": "Домашний ИИ-помощник: чат, интернет, документы",
+  "main": "./out/main/index.js",
+  "author": "Pomoshchnik",
+  "license": "MIT",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "preview": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "test:tools": "tsx scripts/test-tools.ts",
+    "test:mcp": "tsx scripts/test-mcp.ts",
+    "dist": "npm run build && electron-builder --win nsis",
+    "release": "npm run build && electron-builder --win nsis --publish always"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@mozilla/readability": "^0.6.0",
+    "cheerio": "^1.2.0",
+    "docx": "^9.16.2",
+    "electron-updater": "^6.8.11",
+    "exceljs": "^4.4.0",
+    "jszip": "^3.10.2",
+    "linkedom": "^0.18.15",
+    "mammoth": "^1.13.0",
+    "openai": "^7.68.0",
+    "pptxgenjs": "^4.0.1",
+    "turndown": "^7.2.5",
+    "unpdf": "^2.2.3"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@types/turndown": "^5.0.5",
+    "@vitejs/plugin-react": "^6.3.1",
+    "dompurify": "^3.5.0",
+    "electron": "^45.6.0",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "lucide-react": "^1.86.0",
+    "marked": "^18.4.0",
+    "playwright-core": "^1.65.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tsx": "^4.20.0",
+    "typescript": "5.9.3",
+    "vite": "^8.4.1",
+    "zod": "^4.6.7"
+  }
+}
