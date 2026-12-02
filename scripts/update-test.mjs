@@ -85,6 +85,9 @@ try {
   }
   if (!page) throw new Error('Интерфейс не найден')
 
+  const info = await page.evaluate(async () => await window.api.getAppInfo())
+  console.log('app version:', info.version)
+
   const initial = await page.evaluate(async () => await window.api.checkForUpdates())
   console.log('checkForUpdates:', initial)
   if (initial.state === 'error') throw new Error(initial.message || 'Ошибка проверки обновлений')
