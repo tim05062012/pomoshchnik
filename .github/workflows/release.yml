@@ -28,17 +28,23 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Build and publish release
-        run: npm run build && npx electron-builder --win nsis --publish always
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build installer
+        run: npm run build && npx electron-builder --win nsis --publish never
 
-      - name: Ensure blockmap asset
+      - name: Publish GitHub release
         shell: pwsh
         run: |
           $version = (Get-Content package.json | ConvertFrom-Json).version
-          $blockmap = Get-ChildItem release -Filter *.blockmap | Select-Object -First 1
-          if (-not $blockmap) { throw "Blockmap not found" }
-          gh release upload "v$version" $blockmap.FullName --clobber
+          $tag = "v$version"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title $version --notes "Сборка $tag" --verify-tag
+          }
+          $assets = @(
+            (Get-Item "release/Pomoshchnik-Setup-$version.exe").FullName,
+            (Get-Item "release/Pomoshchnik-Setup-$version.exe.blockmap").FullName,
+            (Get-Item "release/latest.yml").FullName
+          )
+          gh release upload $tag @assets --clobber
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
