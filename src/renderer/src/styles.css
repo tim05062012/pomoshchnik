@@ -1685,6 +1685,69 @@ kbd {
   margin: 4px 0 10px;
 }
 
+.oauth-box {
+  margin: 4px 0 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel-2);
+}
+
+.oauth-connected {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--green);
+}
+
+.oauth-connected > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.oauth-connected-title {
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.oauth-connected-sub {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.oauth-pending-title {
+  font-size: 13px;
+  font-weight: 650;
+  margin-bottom: 4px;
+}
+
+.oauth-pending .input-with-button {
+  margin-top: 8px;
+}
+
+.oauth-code {
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--accent-ink);
+  padding: 8px 0;
+}
+
+.oauth-waiting {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.oauth-signin {
+  width: 100%;
+  margin-bottom: 6px;
+}
+
 .test-result {
   display: flex;
   align-items: center;

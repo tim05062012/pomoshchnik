@@ -10,21 +10,22 @@ import { ProviderFields } from './ProviderFields'
 interface Props {
   settings: AppSettings
   onDone: (settings: AppSettings) => void
-  onLocaleChange: (locale: 'ru' | 'en') => void
 }
 
-export function Onboarding({ settings, onDone, onLocaleChange }: Props): React.JSX.Element {
-  const { t, locale } = useI18n()
+export function Onboarding({ settings, onDone }: Props): React.JSX.Element {
+  const { t } = useI18n()
   const [provider, setProvider] = useState<ProviderSettings>(settings.provider)
   const [workspace, setWorkspace] = useState(settings.workspace)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
   const preset = getProviderPreset(provider.presetId)
-  const keyMissing =
-    preset.requiresKey &&
-    !provider.apiKey.trim() &&
-    !/localhost|127\.0\.0\.1/.test(provider.baseUrl)
+  const oauthSelected = Boolean(preset.oauth && provider.authMethod === 'oauth')
+  const keyMissing = oauthSelected
+    ? !provider.oauth?.accessToken
+    : preset.requiresKey &&
+      !provider.apiKey.trim() &&
+      !/localhost|127\.0\.0\.1/.test(provider.baseUrl)
 
   const pickFolder = async (): Promise<void> => {
     const selected = await window.api.pickWorkspace()
@@ -34,7 +35,11 @@ export function Onboarding({ settings, onDone, onLocaleChange }: Props): React.J
   const finish = async (skip = false): Promise<void> => {
     setError('')
     if (!skip && keyMissing) {
-      setError(t('Вставьте ключ API — без него помощник не сможет отвечать.'))
+      setError(
+        oauthSelected
+          ? t('Сначала войдите в аккаунт провайдера.')
+          : t('Вставьте ключ API — без него помощник не сможет отвечать.')
+      )
       return
     }
     if (!skip && !provider.model.trim()) {
@@ -65,22 +70,6 @@ export function Onboarding({ settings, onDone, onLocaleChange }: Props): React.J
           <div>
             <h1>{t('Давайте настроим помощника')}</h1>
             <p>{t('Один раз вставляем ключ — дальше просто общаемся.')}</p>
-          </div>
-          <div className="onboarding-lang">
-            <button
-              type="button"
-              className={locale === 'ru' ? 'active' : ''}
-              onClick={() => onLocaleChange('ru')}
-            >
-              RU
-            </button>
-            <button
-              type="button"
-              className={locale === 'en' ? 'active' : ''}
-              onClick={() => onLocaleChange('en')}
-            >
-              EN
-            </button>
           </div>
         </div>
 

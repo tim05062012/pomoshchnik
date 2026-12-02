@@ -8,7 +8,7 @@ const root = process.cwd()
 const profile = path.join(os.tmpdir(), 'opencode', 'pomoshchnik-packaged')
 const workspace = path.join(profile, 'workspace')
 const screenshots = path.join(profile, 'screenshots')
-const exePath = path.join(root, 'release', 'win-unpacked', 'Помощник.exe')
+const exePath = path.join(root, 'release', 'win-unpacked', 'Assistant.exe')
 const port = 18081
 const debugPort = 9223
 
@@ -105,9 +105,16 @@ try {
   })
   page.on('pageerror', (error) => console.log('[page error]', error.message))
 
+  page.on('console', (message) => {
+    if (message.type() === 'error') console.log('[console error]', message.text())
+  })
+  page.on('pageerror', (error) => console.log('[page error]', error.message))
+
   if (!(await page.locator('.empty-state').count())) {
     await page.waitForSelector('.empty-state', { timeout: 20_000 })
   }
+  const initialSettings = await page.evaluate(() => window.api.getSettings())
+  console.log('provider:', initialSettings.provider.presetId, initialSettings.provider.baseUrl)
   await page.screenshot({ path: path.join(screenshots, 'packaged-empty.png') })
 
   await page.fill('.composer-input', 'Сделай PDF с инструкцией')

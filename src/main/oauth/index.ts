@@ -1,0 +1,164 @@
+import { shell } from 'electron'
+import { getSettings, switchProvider, updateActiveProviderOAuth } from '../settings'
+import { getProviderPreset } from '../../shared/providers'
+import { beginAnthropicOAuth, completeAnthropicOAuth, refreshAnthropicOAuth } from './anthropic'
+import { beginChatGptOAuth, cancelChatGptOAuth, refreshChatGptOAuth } from './chatgpt'
+import { beginQwenOAuth, cancelQwenPolling, refreshQwenOAuth, startQwenPolling } from './qwen'
+import type {
+  OAuthStartResult,
+  OAuthStatus,
+  OAuthTokens,
+  ProviderPresetId,
+  ProviderSettings
+} from '../../shared/types'
+
+let statusListener: ((status: OAuthStatus) => void) | null = null
+let anthropicPending: { verifier: string; state: string } | null = null
+
+export function setOAuthStatusListener(listener: (status: OAuthStatus) => void): void {
+  statusListener = listener
+}
+
+function emit(status: OAuthStatus): void {
+  statusListener?.(status)
+}
+
+export async function startOAuth(presetId: ProviderPresetId): Promise<OAuthStartResult> {
+  const preset = getProviderPreset(presetId)
+  if (!preset.oauth) {
+    return { ok: false, mode: 'error', error: 'OAuth is not available for this provider' }
+  }
+
+  switchProvider(presetId)
+  const provider = getSettings().provider
+
+  try {
+    if (preset.oauth === 'chatgpt') {
+      emit({ provider: 'chatgpt', state: 'pending' })
+      const updated = await beginChatGptOAuth(provider.oauth)
+      emit({
+        provider: 'chatgpt',
+        state: 'done',
+        email: updated.oauth?.email
+      })
+      return {
+        ok: true,
+        mode: 'browser',
+        email: updated.oauth?.email,
+        provider: updated
+      }
+    }
+
+    if (preset.oauth === 'anthropic') {
+      const info = beginAnthropicOAuth()
+      anthropicPending = { verifier: info.verifier, state: info.state }
+      await shell.openExternal(info.url)
+      emit({ provider: 'anthropic', state: 'pending' })
+      return {
+        ok: true,
+        mode: 'manual',
+        url: info.url,
+        state: info.state
+      }
+    }
+
+    if (preset.oauth === 'qwen') {
+      const device = await beginQwenOAuth()
+      await shell.openExternal(device.verificationUri)
+      emit({ provider: 'qwen', state: 'pending' })
+      startQwenPolling(
+        device,
+        (updated) => {
+          emit({
+            provider: 'qwen',
+            state: 'done',
+            email: updated.oauth?.email
+          })
+        },
+        (error) => {
+          emit({ provider: 'qwen', state: 'error', error: error.message })
+        }
+      )
+      return {
+        ok: true,
+        mode: 'device',
+        userCode: device.userCode,
+        verificationUri: device.verificationUri,
+        expiresIn: device.expiresIn
+      }
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    emit({ provider: preset.oauth, state: 'error', error: message })
+    return { ok: false, mode: 'error', error: message }
+  }
+
+  return { ok: false, mode: 'error', error: 'OAuth is not available' }
+}
+
+export async function completeOAuth(
+  presetId: ProviderPresetId,
+  code: string,
+  state?: string
+): Promise<OAuthStartResult> {
+  const preset = getProviderPreset(presetId)
+  if (preset.oauth !== 'anthropic') {
+    return { ok: false, mode: 'error', error: 'Manual code entry is only used for Anthropic' }
+  }
+  if (!anthropicPending) {
+    return { ok: false, mode: 'error', error: 'OAuth session expired. Start sign-in again.' }
+  }
+  try {
+    const provider = await completeAnthropicOAuth(
+      'anthropic',
+      code,
+      anthropicPending.verifier,
+      state ?? anthropicPending.state
+    )
+    anthropicPending = null
+    emit({
+      provider: 'anthropic',
+      state: 'done',
+      email: provider.oauth?.email
+    })
+    return { ok: true, mode: 'manual', provider, email: provider.oauth?.email }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    emit({ provider: 'anthropic', state: 'error', error: message })
+    return { ok: false, mode: 'error', error: message }
+  }
+}
+
+export function cancelOAuth(provider: 'chatgpt' | 'anthropic' | 'qwen'): void {
+  if (provider === 'chatgpt') cancelChatGptOAuth()
+  if (provider === 'qwen') cancelQwenPolling()
+  if (provider === 'anthropic') anthropicPending = null
+  emit({ provider, state: 'error', error: 'Sign-in cancelled' })
+}
+
+async function refreshTokens(
+  presetId: ProviderPresetId,
+  tokens: OAuthTokens
+): Promise<OAuthTokens> {
+  const preset = getProviderPreset(presetId)
+  if (preset.oauth === 'chatgpt') return refreshChatGptOAuth(tokens)
+  if (preset.oauth === 'anthropic') return refreshAnthropicOAuth(tokens)
+  if (preset.oauth === 'qwen') return refreshQwenOAuth(tokens)
+  return tokens
+}
+
+export async function ensureOAuthToken(
+  provider: ProviderSettings
+): Promise<ProviderSettings> {
+  if (provider.authMethod !== 'oauth' || !provider.oauth?.accessToken) return provider
+  const expires = provider.oauth.expiresAt ?? 0
+  if (expires && expires > Date.now() + 90_000) return provider
+  if (!provider.oauth.refreshToken) return provider
+
+  const tokens = await refreshTokens(provider.presetId, provider.oauth)
+  const active = getSettings().provider
+  if (active.presetId === provider.presetId) {
+    return updateActiveProviderOAuth(tokens)
+  }
+  return { ...provider, oauth: tokens }
+}

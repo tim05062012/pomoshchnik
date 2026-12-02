@@ -1,6 +1,6 @@
 appId: ru.pomoshchnik.app
-productName: Помощник
-copyright: Помощник
+productName: Assistant
+copyright: Assistant
 directories:
   buildResources: build
   output: release
@@ -14,7 +14,7 @@ win:
     - target: nsis
       arch:
         - x64
-  artifactName: Pomoshchnik-Setup-${version}.${ext}
+  artifactName: Assistant-Setup-${version}.${ext}
 extraResources:
   - from: build/icon.png
     to: icon.png
@@ -29,5 +29,5 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: Помощник
+  shortcutName: Assistant
   language: '1049'

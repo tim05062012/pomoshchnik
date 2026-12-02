@@ -1,7 +1,7 @@
 {
   "name": "pomoshchnik",
   "version": "0.2.0",
-  "description": "Домашний ИИ-помощник: чат, интернет, документы",
+  "description": "Assistant: desktop AI chat with BYOK, OAuth, MCP and documents",
   "main": "./out/main/index.js",
   "author": "Pomoshchnik",
   "license": "MIT",

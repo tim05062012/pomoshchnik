@@ -41,8 +41,8 @@ jobs:
             gh release create $tag --title $version --notes "Сборка $tag" --verify-tag
           }
           $assets = @(
-            (Get-Item "release/Pomoshchnik-Setup-$version.exe").FullName,
-            (Get-Item "release/Pomoshchnik-Setup-$version.exe.blockmap").FullName,
+            (Get-Item "release/Assistant-Setup-$version.exe").FullName,
+            (Get-Item "release/Assistant-Setup-$version.exe.blockmap").FullName,
             (Get-Item "release/latest.yml").FullName
           )
           gh release upload $tag @assets --clobber

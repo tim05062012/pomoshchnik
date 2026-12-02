@@ -78,7 +78,7 @@ function createWindow(): void {
     minWidth: 940,
     minHeight: 640,
     show: false,
-    title: 'Помощник',
+    title: 'Assistant',
     backgroundColor: '#f7f3ec',
     icon: existsSync(iconPath) ? iconPath : undefined,
     autoHideMenuBar: true,

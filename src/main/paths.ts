@@ -27,7 +27,7 @@ export function cacheDir(): string {
 }
 
 export function defaultWorkspace(): string {
-  return join(app.getPath('documents'), 'Помощник')
+  return join(app.getPath('documents'), 'Assistant')
 }
 
 export function ensureDir(dir: string): string {

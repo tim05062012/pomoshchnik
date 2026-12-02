@@ -264,7 +264,10 @@ export default function App(): React.JSX.Element {
         setPluginStatuses(plugins)
         setUpdateStatus(updates)
         setShowOnboarding(!appSettings.onboardingDone)
-        if (appSettings.onboardingDone && !appSettings.provider.apiKey) {
+        const hasCredentials = Boolean(
+          appSettings.provider.apiKey || appSettings.provider.oauth?.accessToken
+        )
+        if (appSettings.onboardingDone && !hasCredentials) {
           setShowSettings(true)
         }
       } catch (error) {
@@ -554,6 +557,16 @@ export default function App(): React.JSX.Element {
     }
   }
 
+  const refreshSettings = async (): Promise<void> => {
+    try {
+      const fresh = await window.api.getSettings()
+      setSettings(fresh)
+      applyUi(fresh.ui)
+    } catch {
+      // ignore
+    }
+  }
+
   const handleSettingsSaved = (saved: AppSettings): void => {
     setSettings(saved)
     applyUi(saved.ui)
@@ -564,7 +577,7 @@ export default function App(): React.JSX.Element {
     setSettings(saved)
     applyUi(saved.ui)
     setShowOnboarding(false)
-    if (!saved.provider.apiKey) {
+    if (!saved.provider.apiKey && !saved.provider.oauth?.accessToken) {
       window.setTimeout(() => setShowSettings(true), 150)
     }
   }
@@ -795,18 +808,7 @@ export default function App(): React.JSX.Element {
         </main>
 
         {showOnboarding && settings ? (
-          <Onboarding
-            settings={settings}
-            onDone={handleOnboardingDone}
-            onLocaleChange={(next) => {
-              const nextSettings = {
-                ...settings,
-                ui: { ...settings.ui, locale: next }
-              }
-              setSettings(nextSettings)
-              applyUi(nextSettings.ui)
-            }}
-          />
+          <Onboarding settings={settings} onDone={handleOnboardingDone} />
         ) : null}
 
         {showSettings && settings ? (
@@ -825,7 +827,10 @@ export default function App(): React.JSX.Element {
               if (!ok) notify(t('Не удалось запустить установку обновления'), 'error')
               return ok
             }}
-            onClose={() => setShowSettings(false)}
+            onClose={() => {
+              setShowSettings(false)
+              void refreshSettings()
+            }}
             onSaved={handleSettingsSaved}
             notify={notify}
           />

@@ -110,7 +110,7 @@ function buildHtml(title: string, markdown: string): string {
       ? ''
       : `<div class="title-page">
     <div class="doc-title">${safeTitle}</div>
-    <div class="doc-sub">Создано в приложении «Помощник»</div>
+    <div class="doc-sub">Created with Assistant</div>
   </div>`
   }
   ${body}

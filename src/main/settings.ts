@@ -1,29 +1,27 @@
-import { app, safeStorage } from 'electron'
+import { safeStorage } from 'electron'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import { dirname } from 'node:path'
 import { defaultWorkspace, ensureDir, settingsFile } from './paths'
-import { getProviderPreset } from '../shared/providers'
+import {
+  defaultProviderForPreset,
+  getProviderPreset
+} from '../shared/providers'
 import { PLUGIN_CATALOG } from '../shared/plugins'
 import type {
   AppSettings,
   McpServerSettings,
+  OAuthTokens,
   PluginState,
+  ProviderPresetId,
   ProviderSettings,
   UiSettings,
   VoiceSettings
 } from '../shared/types'
 
-const DEFAULT_PRESET = getProviderPreset('openrouter')
-
 const DEFAULT_SETTINGS: AppSettings = {
-  provider: {
-    presetId: 'openrouter',
-    baseUrl: DEFAULT_PRESET.baseUrl,
-    apiKey: '',
-    model: DEFAULT_PRESET.models[0] ?? 'openai/gpt-4.1-mini',
-    temperature: 0.4
-  },
+  provider: defaultProviderForPreset('openai-chatgpt'),
+  providerProfiles: {},
   search: {
     tavilyKey: '',
     braveKey: '',
@@ -39,7 +37,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   ui: {
     fontSize: 'normal',
     theme: 'light',
-    locale: 'ru'
+    locale: 'en'
   },
   onboardingDone: false
 }
@@ -73,9 +71,38 @@ function decryptSecret(value: unknown): string {
   return value
 }
 
+function normalizeOAuth(raw: unknown): OAuthTokens | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const value = raw as Partial<OAuthTokens>
+  if (typeof value.accessToken !== 'string' || !value.accessToken) return undefined
+  return {
+    accessToken: decryptSecret(value.accessToken),
+    refreshToken: value.refreshToken
+      ? decryptSecret(value.refreshToken)
+      : undefined,
+    expiresAt:
+      typeof value.expiresAt === 'number' && value.expiresAt > 0
+        ? value.expiresAt
+        : undefined,
+    clientId: typeof value.clientId === 'string' ? value.clientId : undefined,
+    email: typeof value.email === 'string' ? value.email : undefined,
+    accountId: typeof value.accountId === 'string' ? value.accountId : undefined,
+    scope: typeof value.scope === 'string' ? value.scope : undefined
+  }
+}
+
 function normalizeProvider(raw: unknown): ProviderSettings {
   const p = (raw ?? {}) as Partial<ProviderSettings>
   const preset = getProviderPreset(p.presetId ?? DEFAULT_SETTINGS.provider.presetId)
+  const oauth = normalizeOAuth(p.oauth)
+  const authMethod =
+    p.authMethod === 'oauth'
+      ? 'oauth'
+      : p.authMethod === 'apiKey'
+        ? 'apiKey'
+        : oauth
+          ? 'oauth'
+          : 'apiKey'
   return {
     presetId: preset.id,
     baseUrl: typeof p.baseUrl === 'string' ? p.baseUrl : preset.baseUrl,
@@ -84,7 +111,40 @@ function normalizeProvider(raw: unknown): ProviderSettings {
     temperature:
       typeof p.temperature === 'number' && p.temperature >= 0 && p.temperature <= 2
         ? p.temperature
-        : DEFAULT_SETTINGS.provider.temperature
+        : DEFAULT_SETTINGS.provider.temperature,
+    authMethod,
+    oauth
+  }
+}
+
+function normalizeProfiles(raw: unknown): Record<string, ProviderSettings> {
+  if (!raw || typeof raw !== 'object') return {}
+  const result: Record<string, ProviderSettings> = {}
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!value || typeof value !== 'object') continue
+    const candidate = value as Partial<ProviderSettings>
+    const provider = normalizeProvider({
+      ...candidate,
+      presetId: candidate.presetId ?? (key as ProviderPresetId)
+    })
+    result[provider.presetId] = provider
+  }
+  return result
+}
+
+function encryptProvider(provider: ProviderSettings): ProviderSettings {
+  return {
+    ...provider,
+    apiKey: encryptSecret(provider.apiKey),
+    oauth: provider.oauth
+      ? {
+          ...provider.oauth,
+          accessToken: encryptSecret(provider.oauth.accessToken),
+          refreshToken: provider.oauth.refreshToken
+            ? encryptSecret(provider.oauth.refreshToken)
+            : undefined
+        }
+      : undefined
   }
 }
 
@@ -160,10 +220,20 @@ function normalizeUi(base: UiSettings, patch: Partial<UiSettings> | undefined): 
 }
 
 function mergeSettings(base: AppSettings, patch: Partial<AppSettings>): AppSettings {
+  const provider = normalizeProvider({
+    ...base.provider,
+    ...(patch.provider ?? {})
+  })
+  const profiles = normalizeProfiles(
+    patch.providerProfiles ?? base.providerProfiles
+  )
+  profiles[provider.presetId] = provider
+
   return {
     ...base,
     ...patch,
-    provider: normalizeProvider({ ...base.provider, ...(patch.provider ?? {}) }),
+    provider,
+    providerProfiles: profiles,
     search: {
       ...base.search,
       ...(patch.search ?? {})
@@ -193,9 +263,6 @@ export function getSettings(force = false): AppSettings {
   }
 
   const settings = mergeSettings(DEFAULT_SETTINGS, stored)
-  if (typeof (stored.ui as Partial<UiSettings> | undefined)?.locale !== 'string') {
-    settings.ui.locale = app.getLocale().toLowerCase().startsWith('ru') ? 'ru' : 'en'
-  }
   settings.search = {
     ...settings.search,
     tavilyKey: decryptSecret(settings.search.tavilyKey),
@@ -215,9 +282,14 @@ export function saveSettings(patch: Partial<AppSettings>): AppSettings {
   if (!next.workspace) next.workspace = defaultWorkspace()
   ensureDir(next.workspace)
 
+  const profilesToWrite: Record<string, ProviderSettings> = {}
+  for (const [id, profile] of Object.entries(next.providerProfiles)) {
+    profilesToWrite[id] = encryptProvider(profile)
+  }
   const toWrite: AppSettings = {
     ...next,
-    provider: { ...next.provider, apiKey: encryptSecret(next.provider.apiKey) },
+    provider: encryptProvider(next.provider),
+    providerProfiles: profilesToWrite,
     search: {
       ...next.search,
       tavilyKey: encryptSecret(next.search.tavilyKey),
@@ -237,4 +309,40 @@ export function saveSettings(patch: Partial<AppSettings>): AppSettings {
 
 export function setCachedSettings(settings: AppSettings): void {
   cached = settings
+}
+
+export function switchProvider(presetId: ProviderPresetId): ProviderSettings {
+  const current = getSettings()
+  const profiles: Record<string, ProviderSettings> = {
+    ...current.providerProfiles,
+    [current.provider.presetId]: current.provider
+  }
+  const target = profiles[presetId] ?? defaultProviderForPreset(presetId)
+  profiles[presetId] = target
+  return saveSettings({ provider: target, providerProfiles: profiles }).provider
+}
+
+export function updateActiveProviderOAuth(
+  tokens: OAuthTokens | undefined
+): ProviderSettings {
+  const current = getSettings()
+  const provider: ProviderSettings = {
+    ...current.provider,
+    authMethod: tokens ? 'oauth' : 'apiKey',
+    oauth: tokens
+  }
+  const profiles: Record<string, ProviderSettings> = {
+    ...current.providerProfiles,
+    [provider.presetId]: provider
+  }
+  return saveSettings({ provider, providerProfiles: profiles }).provider
+}
+
+export function updateProviderOAuth(
+  presetId: ProviderPresetId,
+  tokens: OAuthTokens | undefined
+): ProviderSettings {
+  const active = getSettings().provider
+  if (active.presetId !== presetId) switchProvider(presetId)
+  return updateActiveProviderOAuth(tokens)
 }

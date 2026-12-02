@@ -397,7 +397,7 @@ async function runAgent(
       throw new Error('Не выбрана модель. Откройте «Настройки» и укажите модель.')
     }
 
-    const client = createProviderClient(provider)
+    const client = await createProviderClient(provider)
 
     const messages: Array<Record<string, unknown>> = [
       {

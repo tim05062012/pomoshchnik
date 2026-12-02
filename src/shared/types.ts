@@ -63,14 +63,43 @@ export interface Conversation extends ConversationMeta {
 
 export type ProviderPresetId =
   | 'openai'
+  | 'openai-chatgpt'
   | 'openrouter'
   | 'deepseek'
   | 'gemini'
   | 'anthropic'
+  | 'qwen'
+  | 'qwen-oauth'
   | 'groq'
   | 'mistral'
+  | 'xai'
+  | 'together'
+  | 'fireworks'
+  | 'cerebras'
+  | 'perplexity'
+  | 'cohere'
+  | 'moonshot'
+  | 'zai'
+  | 'minimax'
+  | 'nebius'
+  | 'deepinfra'
+  | 'novita'
+  | 'hyperbolic'
   | 'ollama'
+  | 'lmstudio'
   | 'custom'
+
+export type OAuthProviderId = 'chatgpt' | 'anthropic' | 'qwen'
+
+export interface OAuthTokens {
+  accessToken: string
+  refreshToken?: string
+  expiresAt?: number
+  clientId?: string
+  email?: string
+  accountId?: string
+  scope?: string
+}
 
 export interface ProviderPreset {
   id: ProviderPresetId
@@ -82,6 +111,10 @@ export interface ProviderPreset {
   hint?: string
   hintEn?: string
   requiresKey: boolean
+  oauth?: OAuthProviderId
+  oauthNote?: string
+  oauthNoteEn?: string
+  protocol?: 'openai' | 'anthropic-oauth'
 }
 
 export interface ProviderSettings {
@@ -90,6 +123,8 @@ export interface ProviderSettings {
   apiKey: string
   model: string
   temperature: number
+  authMethod?: 'apiKey' | 'oauth'
+  oauth?: OAuthTokens
 }
 
 export interface SearchSettings {
@@ -129,6 +164,7 @@ export interface VoiceSettings {
 
 export interface AppSettings {
   provider: ProviderSettings
+  providerProfiles: Record<string, ProviderSettings>
   search: SearchSettings
   workspace: string
   mcpServers: McpServerSettings[]
@@ -233,6 +269,26 @@ export interface UpdateStatus {
   percent?: number
   message?: string
   checkedAt?: number
+}
+
+export interface OAuthStartResult {
+  mode: 'browser' | 'manual' | 'device' | 'error'
+  ok: boolean
+  url?: string
+  state?: string
+  userCode?: string
+  verificationUri?: string
+  expiresIn?: number
+  email?: string
+  error?: string
+  provider?: ProviderSettings
+}
+
+export interface OAuthStatus {
+  provider: OAuthProviderId
+  state: 'pending' | 'done' | 'error'
+  email?: string
+  error?: string
 }
 
 export interface AgentEventEnvelope {

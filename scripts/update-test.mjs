@@ -6,7 +6,7 @@ import { chromium } from 'playwright-core'
 
 const exePath =
   process.argv[2] ||
-  path.join(process.env.TEMP || os.tmpdir(), 'pomoshchnik-installed', 'Помощник.exe')
+  path.join(process.env.TEMP || os.tmpdir(), 'pomoshchnik-installed', 'Assistant.exe')
 const expected = process.argv[3] || 'none'
 const profile = path.join(os.tmpdir(), 'opencode', 'pomoshchnik-update-test')
 const workspace = path.join(profile, 'workspace')

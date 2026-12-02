@@ -122,8 +122,10 @@ const EN: Record<string, string> = {
   'Разобрать документ': 'Understand a document',
   'Пришлите PDF, Word, Excel или фото — прочитаю и объясню.':
     'Send a PDF, Word, Excel file or photo — I will read and explain it.',
-  'Работает с вашим ключом API. Ключ хранится только на этом компьютере.':
-    'Works with your API key. The key stays on this computer.',
+  'Работает с ключом API или входом через аккаунт. Данные остаются на компьютере.':
+    'Works with an API key or account sign-in. Data stays on this computer.',
+  'Выберите провайдера, войдите в аккаунт или вставьте ключ. Настройки применяются сразу после сохранения.':
+    'Choose a provider, sign in to an account or paste a key. Settings apply right after saving.',
   'Или начните с шаблона': 'Or start from a template',
   'Открыть шаблоны': 'Open templates',
   'Глубокий поиск': 'Deep research',
@@ -549,6 +551,29 @@ const EN: Record<string, string> = {
   'Чат': 'Chat',
   'Нет сообщения для повторной генерации': 'There is no message to regenerate',
   'Сначала остановите текущий ответ': 'Stop the current response first',
+  'API-ключ': 'API key',
+  'Аккаунт': 'Account',
+  'Введите код на странице входа': 'Enter the code on the sign-in page',
+  'Войти через {provider}': 'Sign in with {provider}',
+  'Вставьте код авторизации': 'Paste the authorization code',
+  'Вход через аккаунт провайдера': 'Signed in with a provider account',
+  'Выйти': 'Sign out',
+  'Завершите вход в открывшемся браузере…': 'Finish signing in in the opened browser…',
+  'Завершить': 'Finish',
+  'Код из браузера': 'Code from the browser',
+  'Не удалось войти': 'Sign-in failed',
+  'Сначала войдите в аккаунт провайдера.': 'Sign in to the provider account first.',
+  'Ожидаю подтверждения…': 'Waiting for confirmation…',
+  'Откройте страницу, разрешите доступ и скопируйте код.':
+    'Open the page, allow access and copy the code.',
+  'Открыть страницу входа': 'Open sign-in page',
+  'Отменить вход': 'Cancel sign-in',
+  'Подключено': 'Connected',
+  'Способ входа': 'Sign-in method',
+  'Страница откроется в браузере. Введите этот код и подтвердите вход.':
+    'The page will open in your browser. Enter this code and confirm.',
+  'Этот провайдер использует вход через аккаунт. Нажмите «Войти» в настройках провайдера.':
+    'This provider uses account sign-in. Press “Sign in” in the provider settings.',
   'Слайд {number}': 'Slide {number}',
   'Беседа': 'Chat',
   'Документ изменён: «{name}» (замен: {replaced}, добавлено: {appended}).':
@@ -568,6 +593,7 @@ const EN: Record<string, string> = {
 }
 
 export function translate(locale: Locale, ru: string, vars?: Vars): string {
+  if (ru === 'Помощник') return 'Assistant'
   let value = locale === 'en' ? (EN[ru] ?? ru) : ru
   if (vars) {
     for (const [key, replacement] of Object.entries(vars)) {

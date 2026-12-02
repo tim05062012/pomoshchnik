@@ -89,7 +89,7 @@ export function EmptyState({ onSuggestion, onAttach }: Props): React.JSX.Element
       </div>
 
       <div className="empty-footnote">
-        {t('Работает с вашим ключом API. Ключ хранится только на этом компьютере.')}
+        {t('Работает с ключом API или входом через аккаунт. Данные остаются на компьютере.')}
       </div>
     </div>
   )

@@ -12,7 +12,11 @@ import type {
   GeneratedFile,
   McpServerSettings,
   McpServerStatus,
+  OAuthProviderId,
+  OAuthStartResult,
+  OAuthStatus,
   PluginStatus,
+  ProviderPresetId,
   ProviderSettings,
   ProviderTestResult,
   SendMessagePayload,
@@ -25,6 +29,25 @@ const api = {
   getSettings: (): Promise<AppSettings> => ipcRenderer.invoke('settings:get'),
   saveSettings: (patch: Partial<AppSettings>): Promise<AppSettings> =>
     ipcRenderer.invoke('settings:save', patch),
+  switchProvider: (presetId: ProviderPresetId): Promise<ProviderSettings> =>
+    ipcRenderer.invoke('settings:switchProvider', presetId),
+  oauthStart: (presetId: ProviderPresetId): Promise<OAuthStartResult> =>
+    ipcRenderer.invoke('oauth:start', presetId),
+  oauthComplete: (
+    presetId: ProviderPresetId,
+    code: string,
+    state?: string
+  ): Promise<OAuthStartResult> =>
+    ipcRenderer.invoke('oauth:complete', { presetId, code, state }),
+  oauthCancel: (provider: OAuthProviderId): Promise<boolean> =>
+    ipcRenderer.invoke('oauth:cancel', provider),
+  onOAuthStatus: (callback: (status: OAuthStatus) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, status: OAuthStatus): void => {
+      callback(status)
+    }
+    ipcRenderer.on('oauth:status', listener)
+    return () => ipcRenderer.removeListener('oauth:status', listener)
+  },
   pickWorkspace: (): Promise<string | null> => ipcRenderer.invoke('settings:pickWorkspace'),
   testProvider: (
     provider: ProviderSettings,

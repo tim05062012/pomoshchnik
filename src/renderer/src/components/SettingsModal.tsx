@@ -291,7 +291,7 @@ export function SettingsModal({
                 <h3>{t('Модель')}</h3>
                 <p className="section-lead">
                   {t(
-                    'Выберите провайдера и вставьте ключ. Настройки применяются сразу после сохранения.'
+                    'Выберите провайдера, войдите в аккаунт или вставьте ключ. Настройки применяются сразу после сохранения.'
                   )}
                 </p>
                 <ProviderFields value={provider} onChange={setProvider} />

@@ -422,9 +422,9 @@ export async function buildDocx(title: string, markdown: string): Promise<Buffer
   }
 
   const doc = new Document({
-    creator: 'Помощник',
+    creator: 'Assistant',
     title,
-    description: 'Создано в приложении «Помощник»',
+    description: 'Created with Assistant',
     styles: {
       default: {
         document: {
@@ -560,7 +560,7 @@ export async function buildXlsx(
   sheets: Array<{ name?: string; rows: unknown[][] }>
 ): Promise<Buffer> {
   const workbook = new ExcelJS.Workbook()
-  workbook.creator = 'Помощник'
+  workbook.creator = 'Assistant'
   workbook.created = new Date()
   const used = new Set<string>()
 
@@ -801,7 +801,7 @@ export async function buildPptx(
     h: 0,
     line: { color: palette.accent, width: 2 }
   })
-  titleSlide.addText(translate(locale, 'Создано в приложении «Помощник»'), {
+  titleSlide.addText(locale === 'en' ? 'Created with Assistant' : 'Создано в Assistant', {
     x: 0.95,
     y: 6.6,
     w: 5,

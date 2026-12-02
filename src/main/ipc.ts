@@ -8,7 +8,7 @@ import {
 } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { addAttachmentBuffer, addAttachmentFiles } from './attachments'
-import { getSettings, saveSettings } from './settings'
+import { getSettings, saveSettings, switchProvider } from './settings'
 import {
   createConversation,
   deleteConversation,
@@ -31,6 +31,8 @@ import { mcpManager, testMcpServer } from './mcp'
 import { pluginManager } from './plugins/manager'
 import { listModels, testProvider } from './provider-client'
 import { checkForUpdates, getUpdateStatus, installUpdate } from './updater'
+import { completeOAuth, cancelOAuth, setOAuthStatusListener, startOAuth } from './oauth'
+import type { OAuthProviderId, ProviderPresetId } from '../shared/types'
 import { setSearchSettingsProvider } from './tools/web'
 import { translate } from '../shared/i18n'
 import type {
@@ -86,8 +88,31 @@ export function registerIpc(): void {
   pluginManager.setStatusListener((statuses) => {
     broadcast('plugins:status', statuses)
   })
+  setOAuthStatusListener((status) => {
+    broadcast('oauth:status', status)
+  })
 
   ipcMain.handle('settings:get', () => getSettings())
+
+  ipcMain.handle('settings:switchProvider', (_event, presetId: ProviderPresetId) => {
+    return switchProvider(presetId)
+  })
+
+  ipcMain.handle('oauth:start', (_event, presetId: ProviderPresetId) => {
+    return startOAuth(presetId)
+  })
+
+  ipcMain.handle(
+    'oauth:complete',
+    (_event, payload: { presetId: ProviderPresetId; code: string; state?: string }) => {
+      return completeOAuth(payload.presetId, payload.code, payload.state)
+    }
+  )
+
+  ipcMain.handle('oauth:cancel', (_event, provider: OAuthProviderId) => {
+    cancelOAuth(provider)
+    return true
+  })
 
   ipcMain.handle('settings:save', (_event, patch: Partial<AppSettings>) => {
     const settings = saveSettings(patch)
