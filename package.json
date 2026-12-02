@@ -1,6 +1,6 @@
 {
   "name": "pomoshchnik",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Домашний ИИ-помощник: чат, интернет, документы",
   "main": "./out/main/index.js",
   "author": "Pomoshchnik",
