@@ -49,6 +49,7 @@ export function initUpdater(): void {
   autoUpdater.autoInstallOnAppQuit = true
   autoUpdater.allowPrerelease = false
   autoUpdater.allowDowngrade = false
+  autoUpdater.disableWebInstaller = true
 
   autoUpdater.on('checking-for-update', () => {
     setStatus({ state: 'checking', message: 'Проверяю обновления…' })
