@@ -20,6 +20,7 @@ import {
   RefreshCw,
   Server,
   Settings as SettingsIcon,
+  Shield,
   Smartphone,
   Sun,
   Type,
@@ -28,6 +29,7 @@ import {
 import type {
   AppInfo,
   AppSettings,
+  ChatSettings,
   CompanionInfo,
   CompanionSettings,
   KnowledgeSettings,
@@ -50,6 +52,7 @@ type Tab =
   | 'search'
   | 'files'
   | 'knowledge'
+  | 'behavior'
   | 'mobile'
   | 'plugins'
   | 'mcp'
@@ -96,8 +99,10 @@ export function SettingsModal({
   const [knowledge, setKnowledge] = useState<KnowledgeSettings>(settings.knowledge)
   const [knowledgeStatus, setKnowledgeStatus] = useState<KnowledgeStatus | null>(null)
   const [knowledgeBusy, setKnowledgeBusy] = useState(false)
+  const [knowledgePoll, setKnowledgePoll] = useState(0)
   const [companion, setCompanion] = useState<CompanionSettings>(settings.companion)
   const [companionInfo, setCompanionInfo] = useState<CompanionInfo | null>(null)
+  const [chat, setChat] = useState<ChatSettings>(settings.chat)
   const [mcpText, setMcpText] = useState(JSON.stringify(settings.mcpServers, null, 2))
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null)
   const [error, setError] = useState('')
@@ -112,6 +117,7 @@ export function SettingsModal({
     { id: 'search', label: t('Интернет'), icon: Globe },
     { id: 'files', label: t('Файлы'), icon: FolderOpen },
     { id: 'knowledge', label: t('Знания'), icon: Database },
+    { id: 'behavior', label: t('Поведение'), icon: Shield },
     { id: 'mobile', label: t('Телефон'), icon: Smartphone },
     { id: 'plugins', label: t('Плагины'), icon: Puzzle },
     { id: 'mcp', label: 'MCP', icon: Plug },
@@ -159,17 +165,38 @@ export function SettingsModal({
     }
   }
 
+  useEffect(() => {
+    if (!knowledgeStatus?.building && !knowledgeBusy) return
+    const timer = window.setInterval(() => {
+      window.api
+        .getKnowledgeStatus()
+        .then((status) => {
+          setKnowledgeStatus(status)
+          if (!status.building && knowledgeBusy) {
+            setKnowledgeBusy(false)
+            if (status.error) notify(status.error, 'error')
+            else notify(t('Индекс знаний обновлён'), 'success')
+          }
+        })
+        .catch(() => undefined)
+    }, 1200)
+    return () => window.clearInterval(timer)
+  }, [knowledgeBusy, knowledgeStatus?.building, notify, t, knowledgePoll])
+
   const rebuildKnowledge = async (): Promise<void> => {
     setKnowledgeBusy(true)
+    setKnowledgePoll((value) => value + 1)
     try {
       const status = await window.api.rebuildKnowledge()
       setKnowledgeStatus(status)
-      if (status.error) notify(status.error, 'error')
-      else notify(t('Индекс знаний обновлён'), 'success')
+      if (!status.building) {
+        setKnowledgeBusy(false)
+        if (status.error) notify(status.error, 'error')
+        else notify(t('Индекс знаний обновлён'), 'success')
+      }
     } catch (issue) {
-      notify(errorText(issue), 'error')
-    } finally {
       setKnowledgeBusy(false)
+      notify(errorText(issue), 'error')
     }
   }
 
@@ -276,6 +303,7 @@ export function SettingsModal({
         voice,
         knowledge,
         companion,
+        chat,
         ui,
         mcpServers: parsed,
         onboardingDone: settings.onboardingDone
@@ -501,6 +529,34 @@ export function SettingsModal({
                   )}
                 </p>
                 <div className="field">
+                  <span className="field-label">{t('Где искать')}</span>
+                  <div className="segmented">
+                    <button
+                      type="button"
+                      className={knowledge.scope === 'workspace' ? 'active' : ''}
+                      onClick={() => setKnowledge({ ...knowledge, scope: 'workspace' })}
+                    >
+                      {t('Рабочая папка')}
+                    </button>
+                    <button
+                      type="button"
+                      className={knowledge.scope === 'system' ? 'active' : ''}
+                      onClick={() => setKnowledge({ ...knowledge, scope: 'system' })}
+                    >
+                      {t('Вся система')}
+                    </button>
+                  </div>
+                  <span className="field-hint">
+                    {knowledge.scope === 'system'
+                      ? t(
+                          'Индексируются все локальные диски, кроме системных папок, AppData, node_modules и служебных каталогов. Это может занять несколько минут и занять место на диске.'
+                        )
+                      : t(
+                          'Индексируется только рабочая папка из раздела «Файлы».'
+                        )}
+                  </span>
+                </div>
+                <div className="field">
                   <span className="field-label">{t('Использовать знания из файлов')}</span>
                   <div className="segmented">
                     <button
@@ -561,10 +617,35 @@ export function SettingsModal({
                         : '—'}
                     </span>
                   </div>
+                  <div>
+                    <span className="about-label">{t('Где искать')}</span>
+                    <span>
+                      {knowledgeStatus?.scope === 'system'
+                        ? t('Вся система')
+                        : t('Рабочая папка')}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="about-label">{t('Корни индекса')}</span>
+                    <span className="about-path">
+                      {(knowledgeStatus?.roots ?? []).join(', ') || '—'}
+                    </span>
+                  </div>
                 </div>
                 {knowledgeStatus?.building ? (
                   <div className="oauth-waiting">
-                    <Loader2 size={14} className="spin" /> {t('Индексирую файлы…')}
+                    <Loader2 size={14} className="spin" /> {t('Индексирую файлы…')}{' '}
+                    {knowledgeStatus.progress
+                      ? t('найдено {scanned}, прочитано {indexed}', {
+                          scanned: knowledgeStatus.progress.scanned,
+                          indexed: knowledgeStatus.progress.indexed
+                        })
+                      : ''}
+                  </div>
+                ) : null}
+                {knowledgeStatus?.building && knowledgeStatus.progress?.current ? (
+                  <div className="field-hint about-path">
+                    {knowledgeStatus.progress.current}
                   </div>
                 ) : null}
                 {knowledgeStatus?.error ? (
@@ -588,6 +669,64 @@ export function SettingsModal({
                 <div className="info-box">
                   {t(
                     'Индексируются PDF, Word, Excel, PowerPoint, текстовые файлы и код. Файлы больше 4 МБ и служебные папки пропускаются.'
+                  )}
+                </div>
+              </section>
+            ) : null}
+
+            {tab === 'behavior' ? (
+              <section>
+                <h3>{t('Защита общения')}</h3>
+                <p className="section-lead">
+                  {t(
+                    'Если пользователь оскорбляет помощника, чат временно блокируется. Защиту можно полностью отключить.'
+                  )}
+                </p>
+                <div className="field">
+                  <span className="field-label">{t('Реагировать на оскорбления')}</span>
+                  <div className="segmented">
+                    <button
+                      type="button"
+                      className={chat.insultGuard ? 'active' : ''}
+                      onClick={() => setChat({ ...chat, insultGuard: true })}
+                    >
+                      {t('Включено')}
+                    </button>
+                    <button
+                      type="button"
+                      className={!chat.insultGuard ? 'active' : ''}
+                      onClick={() => setChat({ ...chat, insultGuard: false })}
+                    >
+                      {t('Выключено')}
+                    </button>
+                  </div>
+                  <span className="field-hint">
+                    {t(
+                      'Проверка идёт локально: текст не отправляется никуда, кроме выбранного провайдера. Блокировка действует на текущий чат и снимается автоматически.'
+                    )}
+                  </span>
+                </div>
+                <label className="field">
+                  <span className="field-label">{t('Блокировка, минут')}</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={240}
+                    value={chat.blockMinutes}
+                    onChange={(event) =>
+                      setChat({
+                        ...chat,
+                        blockMinutes: Math.max(
+                          1,
+                          Math.min(240, Number(event.target.value) || 10)
+                        )
+                      })
+                    }
+                  />
+                </label>
+                <div className="info-box">
+                  {t(
+                    'Блокировку можно снять вручную кнопкой над полем ввода в заблокированном чате.'
                   )}
                 </div>
               </section>

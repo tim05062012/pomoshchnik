@@ -30,6 +30,7 @@ fs.writeFileSync(
       search: { tavilyKey: '', braveKey: '', searxUrl: '' },
       workspace,
       mcpServers: [],
+      knowledge: { enabled: false, maxResults: 4, scope: 'workspace' },
       ui: { fontSize: 'normal', theme: 'light' },
       onboardingDone: true
     },

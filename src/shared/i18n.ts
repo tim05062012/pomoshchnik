@@ -642,7 +642,30 @@ const EN: Record<string, string> = {
   'Сбросить доступ': 'Reset access',
   'Отключить все телефоны? Понадобится ввести новый код сопряжения.':
     'Disconnect all phones? You will need to enter a new pairing code.',
-  'Доступ для телефонов сброшен': 'Phone access has been reset'
+  'Доступ для телефонов сброшен': 'Phone access has been reset',
+  'Где искать': 'Where to search',
+  'Вся система': 'Whole computer',
+  'Индексируются все локальные диски, кроме системных папок, AppData, node_modules и служебных каталогов. Это может занять несколько минут и занять место на диске.':
+    'All local drives are indexed except system folders, AppData, node_modules and service directories. This can take several minutes and use disk space.',
+  'Индексируется только рабочая папка из раздела «Файлы».':
+    'Only the working folder from the Files section is indexed.',
+  'Корни индекса': 'Index roots',
+  'найдено {scanned}, прочитано {indexed}':
+    'found {scanned}, read {indexed}',
+  'Поведение': 'Behavior',
+  'Защита общения': 'Conversation guard',
+  'Если пользователь оскорбляет помощника, чат временно блокируется. Защиту можно полностью отключить.':
+    'If the user insults the assistant, the chat is temporarily blocked. The guard can be turned off completely.',
+  'Реагировать на оскорбления': 'React to insults',
+  'Проверка идёт локально: текст не отправляется никуда, кроме выбранного провайдера. Блокировка действует на текущий чат и снимается автоматически.':
+    'The check runs locally: text is sent only to the selected provider. The block applies to the current chat and expires automatically.',
+  'Блокировка, минут': 'Block duration, minutes',
+  'Блокировку можно снять вручную кнопкой над полем ввода в заблокированном чате.':
+    'You can remove the block manually with the button above the input in the blocked chat.',
+  'Чат разблокирован': 'Chat unblocked',
+  'Разблокировать': 'Unblock',
+  'Чат заблокирован до {time} из-за оскорблений':
+    'Chat blocked until {time} because of insults'
 }
 
 export function translate(locale: Locale, ru: string, vars?: Vars): string {

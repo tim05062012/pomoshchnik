@@ -4,6 +4,7 @@ import {
   FolderOpen,
   LayoutTemplate,
   Settings as SettingsIcon,
+  Shield,
   Sparkles,
   UploadCloud
 } from 'lucide-react'
@@ -162,6 +163,13 @@ export default function App(): React.JSX.Element {
                 }
               : prev
           )
+          break
+        case 'blocked':
+          notify(event.message, 'error')
+          void refreshList()
+          if (currentIdRef.current === conversationId) {
+            void loadConversation(conversationId)
+          }
           break
         case 'text-delta':
           setStreams((prev) =>
@@ -565,6 +573,15 @@ export default function App(): React.JSX.Element {
     }
   }
 
+  const unblockConversation = async (id: string): Promise<void> => {
+    const meta = await window.api.unblockConversation(id)
+    if (!meta) return
+    setConversations((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, blockedUntil: meta.blockedUntil } : item))
+    )
+    notify(t('Чат разблокирован'), 'success')
+  }
+
   const deleteConversation = async (id: string): Promise<void> => {
     const meta = conversations.find((item) => item.id === id)
     const title = meta?.title ?? t('эту беседу')
@@ -620,6 +637,10 @@ export default function App(): React.JSX.Element {
   const currentStream = currentId ? streams[currentId] : undefined
   const streaming = Boolean(currentStream)
   const currentMeta = (searchResults ?? conversations).find((item) => item.id === currentId)
+  const blockedUntil =
+    currentMeta?.blockedUntil && currentMeta.blockedUntil > Date.now()
+      ? currentMeta.blockedUntil
+      : null
   const mcpConnected = mcpStatuses.filter((status) => status.connected).length
   const visibleConversations = searchQuery ? searchResults ?? [] : conversations
 
@@ -820,6 +841,26 @@ export default function App(): React.JSX.Element {
           </div>
 
           <div className="composer-area">
+            {blockedUntil ? (
+              <div className="blocked-banner">
+                <Shield size={16} />
+                <span>
+                  {t('Чат заблокирован до {time} из-за оскорблений', {
+                    time: new Date(blockedUntil).toLocaleTimeString(
+                      locale === 'en' ? 'en-US' : 'ru-RU',
+                      { hour: '2-digit', minute: '2-digit' }
+                    )
+                  })}
+                </span>
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={() => currentId && void unblockConversation(currentId)}
+                >
+                  {t('Разблокировать')}
+                </button>
+              </div>
+            ) : null}
             <Composer
               text={draft}
               onTextChange={setDraft}
@@ -834,7 +875,7 @@ export default function App(): React.JSX.Element {
               onPasteImage={pasteImage}
               onNotify={notify}
               streaming={streaming}
-              disabled={!settings}
+              disabled={!settings || Boolean(blockedUntil)}
               research={researchMode}
               onResearchChange={setResearchMode}
               voiceLanguage={settings?.voice.language ?? 'auto'}

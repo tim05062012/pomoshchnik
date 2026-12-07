@@ -55,6 +55,7 @@ export interface ConversationMeta {
   updatedAt: number
   messageCount: number
   pinned: boolean
+  blockedUntil?: number
 }
 
 export interface Conversation extends ConversationMeta {
@@ -176,6 +177,14 @@ export interface VoiceSettings {
 export interface KnowledgeSettings {
   enabled: boolean
   maxResults: number
+  scope: 'workspace' | 'system'
+}
+
+export interface KnowledgeProgress {
+  scanned: number
+  indexed: number
+  current?: string
+  chars: number
 }
 
 export interface KnowledgeStatus {
@@ -185,7 +194,15 @@ export interface KnowledgeStatus {
   chunks: number
   builtAt?: number
   root: string
+  roots: string[]
+  scope: 'workspace' | 'system'
+  progress?: KnowledgeProgress
   error?: string
+}
+
+export interface ChatSettings {
+  insultGuard: boolean
+  blockMinutes: number
 }
 
 export interface CompanionSettings {
@@ -222,6 +239,7 @@ export interface AppSettings {
   voice: VoiceSettings
   knowledge: KnowledgeSettings
   companion: CompanionSettings
+  chat: ChatSettings
   ui: UiSettings
   onboardingDone: boolean
 }
@@ -254,6 +272,7 @@ export type AgentEvent =
   | { type: 'tool-end'; call: ToolCallView }
   | { type: 'step'; index: number }
   | { type: 'context'; usedTokens: number; limitTokens: number }
+  | { type: 'blocked'; until: number; message: string }
   | { type: 'done'; message: ChatMessage; conversation: ConversationMeta }
   | { type: 'error'; message: string }
   | { type: 'aborted'; message?: ChatMessage }

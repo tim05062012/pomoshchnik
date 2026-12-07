@@ -20,13 +20,18 @@ function conversationFile(id: string): string {
 }
 
 function toMeta(conv: Conversation): ConversationMeta {
+  const blockedUntil =
+    typeof conv.blockedUntil === 'number' && conv.blockedUntil > Date.now()
+      ? conv.blockedUntil
+      : undefined
   return {
     id: conv.id,
     title: conv.title,
     createdAt: conv.createdAt,
     updatedAt: conv.updatedAt,
     messageCount: conv.messages.length,
-    pinned: Boolean(conv.pinned)
+    pinned: Boolean(conv.pinned),
+    blockedUntil
   }
 }
 
@@ -46,6 +51,10 @@ function readConversation(id: string): Conversation | null {
       updatedAt: typeof data.updatedAt === 'number' ? data.updatedAt : Date.now(),
       messageCount: data.messages.length,
       pinned: Boolean(data.pinned),
+      blockedUntil:
+        typeof data.blockedUntil === 'number' && data.blockedUntil > Date.now()
+          ? data.blockedUntil
+          : undefined,
       messages: data.messages
     }
   } catch {
@@ -216,6 +225,30 @@ export function setPinned(id: string, pinned: boolean): ConversationMeta | null 
   conv.updatedAt = Date.now()
   writeConversation(conv)
   return toMeta(conv)
+}
+
+export function blockConversation(id: string, until: number): ConversationMeta | null {
+  const conv = readConversation(id)
+  if (!conv) return null
+  conv.blockedUntil = until
+  conv.updatedAt = Date.now()
+  writeConversation(conv)
+  return toMeta(conv)
+}
+
+export function unblockConversation(id: string): ConversationMeta | null {
+  const conv = readConversation(id)
+  if (!conv) return null
+  conv.blockedUntil = undefined
+  conv.updatedAt = Date.now()
+  writeConversation(conv)
+  return toMeta(conv)
+}
+
+export function isConversationBlocked(id: string): number | null {
+  const conv = readConversation(id)
+  if (!conv?.blockedUntil || conv.blockedUntil <= Date.now()) return null
+  return conv.blockedUntil
 }
 
 export function removeLastAssistant(

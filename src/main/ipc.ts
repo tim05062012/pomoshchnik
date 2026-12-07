@@ -17,7 +17,8 @@ import {
   renameConversation,
   rewindToMessage,
   searchConversations,
-  setPinned
+  setPinned,
+  unblockConversation
 } from './store'
 import {
   abortAgentRun,
@@ -194,7 +195,16 @@ export function registerIpc(): void {
   ipcMain.handle('companion:reset', () => resetCompanionAccess())
 
   ipcMain.handle('knowledge:status', () => getKnowledgeStatus())
-  ipcMain.handle('knowledge:rebuild', () => rebuildKnowledgeIndex())
+  ipcMain.handle('knowledge:rebuild', async () => {
+    const promise = rebuildKnowledgeIndex()
+    if (getSettings().knowledge.scope === 'system') {
+      void promise.catch((error) => {
+        console.error('Knowledge rebuild failed:', error)
+      })
+      return getKnowledgeStatus()
+    }
+    return promise
+  })
   ipcMain.handle(
     'knowledge:search',
     (_event, payload: { query: string; limit?: number }) =>
@@ -324,6 +334,9 @@ export function registerIpc(): void {
     'conversations:pin',
     (_event, payload: { id: string; pinned: boolean }) =>
       setPinned(payload.id, payload.pinned)
+  )
+  ipcMain.handle('conversations:unblock', (_event, id: string) =>
+    unblockConversation(id)
   )
   ipcMain.handle(
     'conversations:export',

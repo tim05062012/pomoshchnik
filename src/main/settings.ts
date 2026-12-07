@@ -10,6 +10,7 @@ import {
 import { PLUGIN_CATALOG } from '../shared/plugins'
 import type {
   AppSettings,
+  ChatSettings,
   CompanionSettings,
   KnowledgeSettings,
   McpServerSettings,
@@ -38,11 +39,16 @@ const DEFAULT_SETTINGS: AppSettings = {
   },
   knowledge: {
     enabled: true,
-    maxResults: 4
+    maxResults: 4,
+    scope: 'system'
   },
   companion: {
     enabled: false,
     port: 47821
+  },
+  chat: {
+    insultGuard: true,
+    blockMinutes: 10
   },
   ui: {
     fontSize: 'normal',
@@ -234,7 +240,21 @@ function normalizeKnowledge(raw: unknown): KnowledgeSettings {
     maxResults:
       typeof value.maxResults === 'number' && value.maxResults >= 1 && value.maxResults <= 12
         ? Math.round(value.maxResults)
-        : DEFAULT_SETTINGS.knowledge.maxResults
+        : DEFAULT_SETTINGS.knowledge.maxResults,
+    scope: value.scope === 'workspace' ? 'workspace' : 'system'
+  }
+}
+
+function normalizeChat(raw: unknown): ChatSettings {
+  const value = (raw ?? {}) as Partial<ChatSettings>
+  return {
+    insultGuard: value.insultGuard !== false,
+    blockMinutes:
+      typeof value.blockMinutes === 'number' &&
+      value.blockMinutes >= 1 &&
+      value.blockMinutes <= 240
+        ? Math.round(value.blockMinutes)
+        : DEFAULT_SETTINGS.chat.blockMinutes
   }
 }
 
@@ -286,6 +306,7 @@ function mergeSettings(base: AppSettings, patch: Partial<AppSettings>): AppSetti
     voice: normalizeVoice({ ...base.voice, ...(patch.voice ?? {}) }),
     knowledge: normalizeKnowledge({ ...base.knowledge, ...(patch.knowledge ?? {}) }),
     companion: normalizeCompanion({ ...base.companion, ...(patch.companion ?? {}) }),
+    chat: normalizeChat({ ...base.chat, ...(patch.chat ?? {}) }),
     ui: normalizeUi(base.ui, patch.ui),
     onboardingDone:
       typeof patch.onboardingDone === 'boolean' ? patch.onboardingDone : base.onboardingDone

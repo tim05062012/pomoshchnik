@@ -86,9 +86,29 @@ jobs:
         working-directory: mobile
         run: npx cap sync android
 
+      - name: Configure Android signing
+        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        working-directory: mobile/android
+        shell: bash
+        run: |
+          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 --decode > assistant-release.jks
+          cat > keystore.properties <<EOF
+          storeFile=assistant-release.jks
+          storePassword=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          keyAlias=${{ secrets.ANDROID_KEY_ALIAS }}
+          keyPassword=${{ secrets.ANDROID_KEY_PASSWORD }}
+          EOF
+
       - name: Build Android APK
         working-directory: mobile/android
-        run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon
+        shell: bash
+        run: |
+          chmod +x gradlew
+          if [ -f keystore.properties ]; then
+            ./gradlew assembleRelease --no-daemon
+          else
+            ./gradlew assembleDebug --no-daemon
+          fi
 
       - name: Attach APK to release
         shell: bash
@@ -96,7 +116,11 @@ jobs:
           version=$(node -p "require('./package.json').version")
           tag="v$version"
           gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --title "$version" --notes "Сборка $tag" --verify-tag
-          cp mobile/android/app/build/outputs/apk/debug/app-debug.apk "Assistant-Android-$version.apk"
-          gh release upload $tag "Assistant-Android-$version.apk" --clobber
+          if [ -f mobile/android/app/build/outputs/apk/release/app-release.apk ]; then
+            cp mobile/android/app/build/outputs/apk/release/app-release.apk "Assistant-Android-$version.apk"
+          else
+            cp mobile/android/app/build/outputs/apk/debug/app-debug.apk "Assistant-Android-$version.apk"
+          fi
+          gh release upload "$tag" "Assistant-Android-$version.apk" --clobber
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

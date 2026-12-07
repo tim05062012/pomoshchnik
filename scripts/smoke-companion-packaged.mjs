@@ -29,7 +29,7 @@ fs.writeFileSync(
       workspace,
       mcpServers: [],
       plugins: [],
-      knowledge: { enabled: false, maxResults: 4 },
+      knowledge: { enabled: false, maxResults: 4, scope: 'workspace' },
       companion: { enabled: true, port: companionPort },
       ui: { fontSize: 'normal', theme: 'light', locale: 'en' },
       onboardingDone: true

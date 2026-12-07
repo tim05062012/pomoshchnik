@@ -21,6 +21,7 @@ fs.writeFileSync(
       search: { tavilyKey: '', braveKey: '', searxUrl: '' },
       mcpServers: [],
       plugins: [],
+      knowledge: { enabled: false, maxResults: 4, scope: 'workspace' },
       voice: { transcriptionModel: '', language: 'auto' },
       ui: { fontSize: 'normal', theme: 'light', locale: 'en' },
       onboardingDone: false

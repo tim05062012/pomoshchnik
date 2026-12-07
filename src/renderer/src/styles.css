@@ -1296,6 +1296,24 @@ button {
   box-shadow: none;
 }
 
+.blocked-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 auto 8px;
+  max-width: 760px;
+  padding: 9px 13px;
+  border: 1px solid #e3b3ae;
+  border-radius: 12px;
+  background: #fff5f3;
+  color: var(--danger);
+  font-size: 12.5px;
+}
+
+.blocked-banner span {
+  flex: 1;
+}
+
 .pairing-card {
   margin: 14px 0;
   padding: 14px 16px;

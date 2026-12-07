@@ -2,5 +2,6 @@ node_modules/
 dist/
 android/local.properties
 android/keystore.properties
+android/*.jks
 *.jks
 *.keystore

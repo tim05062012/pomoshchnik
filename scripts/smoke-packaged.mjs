@@ -32,6 +32,7 @@ fs.writeFileSync(
       search: { tavilyKey: '', braveKey: '', searxUrl: '' },
       workspace,
       mcpServers: [],
+      knowledge: { enabled: true, maxResults: 4, scope: 'workspace' },
       ui: { fontSize: 'normal', theme: 'light' },
       onboardingDone: true
     },
@@ -70,7 +71,8 @@ const appProcess = spawn(exePath, [], {
     ...process.env,
     POMOSHCHNIK_USER_DATA: profile,
     POMOSHCHNIK_DEBUG_PORT: String(debugPort),
-    POMOSHCHNIK_DISABLE_UPDATES: '1'
+    POMOSHCHNIK_DISABLE_UPDATES: '1',
+    POMOSHCHNIK_RAG_ROOTS: workspace
   },
   stdio: ['ignore', 'pipe', 'pipe']
 })
@@ -382,6 +384,53 @@ try {
     throw new Error('Ключ Tavily не расшифровался обратно')
   }
   console.log('search keys encryption OK')
+
+  await page.waitForSelector('.send-button:not(.stop)', { timeout: 90_000 })
+  await page.fill('.composer-input', 'ты дурак')
+  await page.click('.send-button')
+  await page.waitForFunction(
+    () => /Chat is blocked|Чат заблокирован/.test(document.body.innerText),
+    null,
+    { timeout: 30_000 }
+  )
+  const conversations = await page.evaluate(() => window.api.listConversations())
+  const blockedConversation = await page.evaluate(
+    (id) => window.api.getConversation(id),
+    conversations[0].id
+  )
+  if (!blockedConversation.blockedUntil || blockedConversation.blockedUntil <= Date.now()) {
+    throw new Error('Insult guard did not block the conversation')
+  }
+  const unblocked = await page.evaluate(
+    (id) => window.api.unblockConversation(id),
+    conversations[0].id
+  )
+  if (unblocked?.blockedUntil) throw new Error('Conversation was not unblocked')
+  console.log('insult guard OK')
+
+  await page.evaluate(() =>
+    window.api.saveSettings({
+      knowledge: { enabled: true, maxResults: 4, scope: 'system' }
+    })
+  )
+  await page.evaluate(() => window.api.rebuildKnowledge())
+  let knowledgeStatus = null
+  for (let index = 0; index < 60; index++) {
+    knowledgeStatus = await page.evaluate(() => window.api.getKnowledgeStatus())
+    if (!knowledgeStatus.building) break
+    await wait(500)
+  }
+  if (knowledgeStatus?.scope !== 'system') {
+    throw new Error('Knowledge scope did not switch to system')
+  }
+  if (!knowledgeStatus.roots?.includes(workspace)) {
+    throw new Error('System knowledge roots are wrong')
+  }
+  const systemHits = await page.evaluate(() =>
+    window.api.searchKnowledge('русским текстом', 5)
+  )
+  if (!systemHits.length) throw new Error('System-wide knowledge search found nothing')
+  console.log('system knowledge OK:', knowledgeStatus.roots.join(', '))
 
   console.log('PACKAGED SMOKE OK. Screenshots:', screenshots)
 } catch (error) {

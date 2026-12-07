@@ -1,6 +1,6 @@
 {
   "name": "pomoshchnik",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Assistant: desktop AI chat with BYOK, OAuth, MCP and documents",
   "main": "./out/main/index.js",
   "author": "Pomoshchnik",

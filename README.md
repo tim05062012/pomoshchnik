@@ -12,7 +12,8 @@
 - **Чат с ИИ** — потоковые ответы, история бесед, остановка ответа, поиск по истории, закрепление чатов, перегенерация и редактирование последнего сообщения, экспорт беседы в Word/PDF.
 - **BYOK и OAuth** — ChatGPT Plus/Pro, Claude Pro/Max, Qwen по коду устройства; API-ключи OpenAI, OpenRouter, DeepSeek, Gemini, Anthropic, Groq, Mistral, xAI, Together, Fireworks, Cerebras, Perplexity, Cohere, Moonshot/Kimi, Z.AI/GLM, MiniMax, Nebius, DeepInfra, Novita, Hyperbolic, Ollama, LM Studio и любого своего OpenAI-совместимого сервера. У каждого провайдера сохраняется свой профиль.
 - **Поиск в интернете** — бесплатный DuckDuckGo из коробки; опционально Tavily, Brave или свой SearXNG. Есть режим **глубокого поиска**: несколько запросов, сравнение источников и отчёт со ссылками.
-- **Знания из рабочей папки (RAG)** — локальный индекс PDF, Word, Excel, PowerPoint, заметок и кода. Помощник сам подставляет подходящие фрагменты в ответ и умеет искать по ним инструментом `search_knowledge`. Настраивается в «Настройки → Знания».
+- **Знания из файлов (RAG)** — локальный индекс рабочей папки или всего компьютера: PDF, Word, Excel, PowerPoint, заметки и код. Помощник сам подставляет подходящие фрагменты в ответ и умеет искать по ним инструментом `search_knowledge`. Настраивается в «Настройки → Знания».
+- **Защита общения** — при оскорблениях чат временно блокируется. Проверка локальная, блокировку можно снять вручную, а всю защиту — выключить в «Настройки → Поведение».
 - **Окно контекста** — размер определяется автоматически по модели (провайдер или встроенный каталог), показывается в строке под полем ввода, историю можно ограничить вручную. Старые сообщения аккуратно обрезаются, чтобы запрос не превысил лимит модели.
 - **Чтение страниц** — извлекает основной текст статьи, а не сырой HTML.
 - **Файлы в чате** — PDF, DOCX, XLSX, PPTX, CSV, HTML, TXT, MD и изображения. Сканы PDF автоматически рендерятся в изображения и передаются vision-модели.
@@ -71,10 +72,10 @@ npm install
 npm run build
 npx cap sync android
 cd android
-./gradlew assembleDebug
+./gradlew assembleRelease
 ```
 
-APK появится в `mobile/android/app/build/outputs/apk/debug/app-debug.apk`. Подробности, JDK 21, подпись keystore и подключение к ПК — в [`mobile/README.md`](mobile/README.md). GitHub Actions собирает debug APK и прикладывает его к релизу как `Assistant-Android-<версия>.apk`.
+Подписанный APK появится в `mobile/android/app/build/outputs/apk/release/app-release.apk`. Для локальной сборки нужен `mobile/android/keystore.properties` и keystore (не коммитятся). Подробности, JDK 21, подпись keystore и подключение к ПК — в [`mobile/README.md`](mobile/README.md). GitHub Actions собирает подписанный release APK (если заданы секреты `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) и прикладывает его к релизу как `Assistant-Android-<версия>.apk`.
 
 В приложении на телефоне два режима:
 

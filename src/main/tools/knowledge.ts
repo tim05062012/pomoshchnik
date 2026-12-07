@@ -1,4 +1,4 @@
-import { searchKnowledge } from '../rag'
+import { getKnowledgeStatus, searchKnowledge } from '../rag'
 import { translate } from '../../shared/i18n'
 import type { ToolDefinition, ToolOutcome } from './types'
 
@@ -6,7 +6,7 @@ export const knowledgeTools: ToolDefinition[] = [
   {
     name: 'search_knowledge',
     description:
-      'Найти релевантные фрагменты в рабочей папке пользователя: документах, заметках, таблицах, презентациях и текстовых файлах. Используй, когда вопрос может относиться к файлам пользователя.',
+      'Найти релевантные фрагменты в файлах пользователя: документах, заметках, таблицах, презентациях и текстовых файлах. В режиме «Вся система» поиск идёт по проиндексированным файлам компьютера. Используй, когда вопрос может относиться к файлам пользователя.',
     parameters: {
       type: 'object',
       properties: {
@@ -31,11 +31,22 @@ export const knowledgeTools: ToolDefinition[] = [
       if (!query) return { ok: false, summary: 'Пустой поисковый запрос.' }
       const limit = Math.max(1, Math.min(Number(args.limit) || 5, 12))
       try {
+        const status = getKnowledgeStatus()
+        if (status.building && status.files === 0) {
+          return {
+            ok: true,
+            summary:
+              'Индекс знаний ещё строится. Попробуйте через минуту или откройте «Настройки → Знания».'
+          }
+        }
         const hits = await searchKnowledge(query, limit)
         if (!hits.length) {
           return {
             ok: true,
-            summary: `В рабочей папке ничего не найдено по запросу «${query}».`
+            summary:
+              status.scope === 'system'
+                ? `В проиндексированных файлах компьютера ничего не найдено по запросу «${query}».`
+                : `В рабочей папке ничего не найдено по запросу «${query}».`
           }
         }
         const text = hits

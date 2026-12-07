@@ -4,8 +4,10 @@ import fs from 'node:fs'
 import { isInside } from '../paths'
 import { conversationAttachmentsDir } from '../paths'
 import {
+  blockConversation,
   getConversation,
   appendMessage,
+  isConversationBlocked,
   removeLastAssistant
 } from '../store'
 import { getSettings } from '../settings'
@@ -30,6 +32,7 @@ import { makeCallView } from '../tools/types'
 import type { ToolDefinition, ToolContext, ToolOutcome } from '../tools/types'
 import { buildSystemPrompt } from './system-prompt'
 import { describeError } from './errors'
+import { insultBlockMessage, isInsult } from '../moderation'
 import { createProviderClient, getModelInfo } from '../provider-client'
 import type {
   AgentEvent,
@@ -498,6 +501,48 @@ async function runAgent(
 
   try {
     emit({ type: 'start' })
+
+    if (settings.chat.insultGuard && isInsult(text)) {
+      const minutes = settings.chat.blockMinutes
+      const until = Date.now() + minutes * 60_000
+      blockConversation(conversationId, until)
+
+      if (!options.existingUserId) {
+        const offending: ChatMessage = {
+          id: randomUUID(),
+          role: 'user',
+          content: text.trim(),
+          createdAt: Date.now(),
+          attachments: payload.attachments?.length ? payload.attachments : undefined,
+          research: Boolean(payload.research)
+        }
+        appendMessage(conversationId, offending)
+      }
+
+      const blockedText = insultBlockMessage(minutes, locale)
+      const refusal = saveAssistant({ error: blockedText })
+      emit({ type: 'blocked', until, message: blockedText })
+      const conv = getConversation(conversationId)
+      if (refusal && conv) {
+        emit({
+          type: 'done',
+          message: refusal,
+          conversation: {
+            id: conv.id,
+            title: conv.title,
+            createdAt: conv.createdAt,
+            updatedAt: conv.updatedAt,
+            messageCount: conv.messages.length,
+            pinned: conv.pinned,
+            blockedUntil: conv.blockedUntil
+          }
+        })
+      } else {
+        emit({ type: 'error', message: blockedText })
+      }
+      return
+    }
+
     let userMessage: ChatMessage
     let preparedAttachments: AttachmentRef[] = []
 
@@ -800,7 +845,8 @@ async function runAgent(
               createdAt: conv.createdAt,
               updatedAt: conv.updatedAt,
               messageCount: conv.messages.length,
-              pinned: conv.pinned
+              pinned: conv.pinned,
+              blockedUntil: conv.blockedUntil
             }
           : {
               id: conversationId,
@@ -808,7 +854,8 @@ async function runAgent(
               createdAt: Date.now(),
               updatedAt: Date.now(),
               messageCount: 0,
-              pinned: false
+              pinned: false,
+              blockedUntil: undefined
             }
       })
     } else {
@@ -835,7 +882,8 @@ async function runAgent(
                 createdAt: conv.createdAt,
                 updatedAt: conv.updatedAt,
                 messageCount: conv.messages.length,
-                pinned: conv.pinned
+                pinned: conv.pinned,
+                blockedUntil: conv.blockedUntil
               }
             : {
                 id: conversationId,
@@ -843,7 +891,8 @@ async function runAgent(
                 createdAt: Date.now(),
                 updatedAt: Date.now(),
                 messageCount: 0,
-                pinned: false
+                pinned: false,
+                blockedUntil: undefined
               }
         })
       }
@@ -862,6 +911,17 @@ export function startAgentRun(
     const conversation = getConversation(payload.conversationId)
     if (!conversation) {
       return { ok: false, error: translate(locale, 'Беседа не найдена') }
+    }
+    const blockedUntil = isConversationBlocked(payload.conversationId)
+    if (blockedUntil) {
+      const minutes = Math.max(
+        1,
+        Math.ceil((blockedUntil - Date.now()) / 60_000)
+      )
+      return {
+        ok: false,
+        error: insultBlockMessage(minutes, locale)
+      }
     }
   } catch {
     return { ok: false, error: translate(locale, 'Беседа не найдена') }
@@ -890,6 +950,11 @@ export function startRegeneration(
       ok: false,
       error: translate(locale, 'Помощник уже отвечает в этой беседе')
     }
+  }
+  const blockedUntil = isConversationBlocked(conversationId)
+  if (blockedUntil) {
+    const minutes = Math.max(1, Math.ceil((blockedUntil - Date.now()) / 60_000))
+    return { ok: false, error: insultBlockMessage(minutes, locale) }
   }
   const removed = removeLastAssistant(conversationId)
   if (!removed) return { ok: false, error: translate(locale, 'Беседа не найдена') }

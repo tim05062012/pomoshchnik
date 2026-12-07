@@ -18,14 +18,14 @@ npm run build
 npx cap sync android
 ```
 
-Debug APK:
+Release APK:
 
 ```bash
 cd android
-./gradlew assembleDebug
+./gradlew assembleRelease
 ```
 
-Файл: `mobile/android/app/build/outputs/apk/debug/app-debug.apk`.
+Файл: `mobile/android/app/build/outputs/apk/release/app-release.apk`. Он подписан ключом из `mobile/android/keystore.properties`; без него Gradle соберёт неподписанный APK, который нельзя установить.
 
 На Windows:
 
@@ -33,8 +33,10 @@ cd android
 $env:JAVA_HOME = "C:\Program Files\Eclipse Adoptium\jdk-21..."
 $env:ANDROID_HOME = "C:\Android\Sdk"
 cd mobile\android
-.\gradlew.bat assembleDebug
+.\gradlew.bat assembleRelease
 ```
+
+GitHub Actions собирает release APK, если в секретах репозитория заданы `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`. Иначе workflow откатывается на debug APK.
 
 Иконки приложения генерируются из `build/icon.png`:
 

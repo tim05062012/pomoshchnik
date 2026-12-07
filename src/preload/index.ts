@@ -139,6 +139,8 @@ const api = {
     ipcRenderer.invoke('conversations:rename', { id, title }),
   pinConversation: (id: string, pinned: boolean): Promise<ConversationMeta | null> =>
     ipcRenderer.invoke('conversations:pin', { id, pinned }),
+  unblockConversation: (id: string): Promise<ConversationMeta | null> =>
+    ipcRenderer.invoke('conversations:unblock', id),
   exportConversation: (
     id: string,
     format: 'docx' | 'pdf'
