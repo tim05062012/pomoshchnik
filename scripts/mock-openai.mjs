@@ -115,7 +115,19 @@ function buildToolCall(text) {
 const server = http.createServer(async (req, res) => {
   if (req.method === 'GET' && req.url === '/v1/models') {
     res.writeHead(200, { 'Content-Type': 'application/json' })
-    res.end(JSON.stringify({ object: 'list', data: [{ id: 'mock-model', object: 'model' }] }))
+    res.end(
+      JSON.stringify({
+        object: 'list',
+        data: [
+          {
+            id: 'mock-model',
+            object: 'model',
+            context_length: 64000,
+            top_provider: { max_completion_tokens: 4096 }
+          }
+        ]
+      })
+    )
     return
   }
 
@@ -141,6 +153,22 @@ const server = http.createServer(async (req, res) => {
     }
 
     const messages = Array.isArray(body.messages) ? body.messages : []
+    if (body.stream === false) {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                role: 'assistant',
+                content: 'Привет! Это ответ с телефона.'
+              }
+            }
+          ]
+        })
+      )
+      return
+    }
     const lastUser = [...messages].reverse().find((message) => message.role === 'user')
     const toolMessage = [...messages].reverse().find((message) => message.role === 'tool')
     const toolContent =
@@ -154,6 +182,18 @@ const server = http.createServer(async (req, res) => {
       'Cache-Control': 'no-cache',
       Connection: 'keep-alive'
     })
+
+    if (!Array.isArray(body.tools) || !body.tools.length) {
+      const text = 'Привет! Это ответ с телефона.'
+      for (let i = 0; i < text.length; i += 5) {
+        await sleep(6)
+        sendEvent(res, chunk({ content: text.slice(i, i + 5) }))
+      }
+      sendEvent(res, chunk({}, 'stop'))
+      res.write('data: [DONE]\n\n')
+      res.end()
+      return
+    }
 
     if (!toolMessage) {
       const tool = buildToolCall(textOf(lastUser))

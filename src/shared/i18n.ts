@@ -589,7 +589,60 @@ const EN: Record<string, string> = {
   'Ключ API не подошёл при загрузке списка моделей.':
     'The API key was rejected while loading models.',
   'Сервер вернул HTTP {status} при загрузке списка моделей.':
-    'The server returned HTTP {status} while loading models.'
+    'The server returned HTTP {status} while loading models.',
+  'Ищу в файлах…': 'Searching your files…',
+  'Знания': 'Knowledge',
+  'Знания из рабочей папки': 'Knowledge from your working folder',
+  'Помощник индексирует документы, заметки и таблицы в рабочей папке и сам подставляет подходящие фрагменты в ответ. Всё хранится на компьютере.':
+    'The assistant indexes documents, notes and spreadsheets in your working folder and adds relevant fragments to the answer. Everything stays on your computer.',
+  'Использовать знания из файлов': 'Use knowledge from files',
+  'Включено': 'On',
+  'Выключено': 'Off',
+  'При каждом вопросе помощник ищет подходящие фрагменты и передаёт модели только их, а не всю папку.':
+    'For every question the assistant finds relevant fragments and sends only those to the model, not the whole folder.',
+  'Сколько фрагментов подставлять': 'How many fragments to include',
+  'Проиндексировано': 'Indexed',
+  '{files} файлов, {chunks} фрагментов': '{files} files, {chunks} fragments',
+  'Обновлено': 'Updated',
+  'Индексирую файлы…': 'Indexing files…',
+  'Обновить индекс': 'Rebuild index',
+  'Индекс знаний обновлён': 'Knowledge index updated',
+  'Индексируются PDF, Word, Excel, PowerPoint, текстовые файлы и код. Файлы больше 4 МБ и служебные папки пропускаются.':
+    'PDF, Word, Excel, PowerPoint, text files and code are indexed. Files over 4 MB and service folders are skipped.',
+  'Окно контекста модели': 'Model context window',
+  'контекст': 'context',
+  'Контекст: {used} из {limit} токенов': 'Context: {used} of {limit} tokens',
+  'Окно контекста: {tokens} токенов ({source})':
+    'Context window: {tokens} tokens ({source})',
+  'задано вручную': 'manual',
+  'получено от провайдера': 'from provider',
+  'из встроенного списка': 'from the built-in list',
+  'Окно контекста (токенов)': 'Context window (tokens)',
+  'Оставьте пустым — приложение определит размер автоматически и возьмёт из списка модели, если провайдер не сообщает его.':
+    'Leave empty to detect the size automatically. If the provider does not report it, the built-in model list is used.',
+  'Телефон': 'Phone',
+  'Assistant на телефоне': 'Assistant on your phone',
+  'Подключите Android-телефон к этому компьютеру по Wi-Fi: чаты, модели и файлы останутся на ПК, а телефон будет только экраном. Сервер работает только в локальной сети.':
+    'Connect an Android phone to this computer over Wi-Fi: chats, models and files stay on the PC, and the phone is just a screen. The server works only on your local network.',
+  'Сервер для телефона': 'Phone server',
+  'Изменения применяются после нажатия «Сохранить».':
+    'Changes apply after you press Save.',
+  'Порт': 'Port',
+  'Адрес': 'Address',
+  'Код сопряжения': 'Pairing code',
+  'Код действует до': 'Code valid until',
+  'Новый код': 'New code',
+  'Новый код сопряжения создан': 'New pairing code created',
+  'Сервер запустится после сохранения настроек.':
+    'The server will start after saving the settings.',
+  'В приложении Assistant на телефоне выберите «Подключиться к компьютеру», введите адрес и код. Телефон и ПК должны быть в одной Wi-Fi сети. Ключи API и файлы не покидают компьютер.':
+    'In the Assistant app on your phone, choose “Connect to computer”, then enter the address and code. The phone and PC must be on the same Wi-Fi network. API keys and files never leave the computer.',
+  'Если Windows спросит про доступ к сети, разрешите приложению частные сети.':
+    'If Windows asks about network access, allow private networks for the app.',
+  'Сбросить доступ': 'Reset access',
+  'Отключить все телефоны? Понадобится ввести новый код сопряжения.':
+    'Disconnect all phones? You will need to enter a new pairing code.',
+  'Доступ для телефонов сброшен': 'Phone access has been reset'
 }
 
 export function translate(locale: Locale, ru: string, vars?: Vars): string {

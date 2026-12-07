@@ -10,6 +10,8 @@ import {
 import { PLUGIN_CATALOG } from '../shared/plugins'
 import type {
   AppSettings,
+  CompanionSettings,
+  KnowledgeSettings,
   McpServerSettings,
   OAuthTokens,
   PluginState,
@@ -33,6 +35,14 @@ const DEFAULT_SETTINGS: AppSettings = {
   voice: {
     transcriptionModel: '',
     language: 'auto'
+  },
+  knowledge: {
+    enabled: true,
+    maxResults: 4
+  },
+  companion: {
+    enabled: false,
+    port: 47821
   },
   ui: {
     fontSize: 'normal',
@@ -113,7 +123,14 @@ function normalizeProvider(raw: unknown): ProviderSettings {
         ? p.temperature
         : DEFAULT_SETTINGS.provider.temperature,
     authMethod,
-    oauth
+    oauth,
+    contextWindow:
+      typeof p.contextWindow === 'number' &&
+      Number.isFinite(p.contextWindow) &&
+      p.contextWindow >= 1000 &&
+      p.contextWindow <= 10_000_000
+        ? Math.round(p.contextWindow)
+        : undefined
   }
 }
 
@@ -210,6 +227,28 @@ function normalizeVoice(raw: unknown): VoiceSettings {
   }
 }
 
+function normalizeKnowledge(raw: unknown): KnowledgeSettings {
+  const value = (raw ?? {}) as Partial<KnowledgeSettings>
+  return {
+    enabled: value.enabled !== false,
+    maxResults:
+      typeof value.maxResults === 'number' && value.maxResults >= 1 && value.maxResults <= 12
+        ? Math.round(value.maxResults)
+        : DEFAULT_SETTINGS.knowledge.maxResults
+  }
+}
+
+function normalizeCompanion(raw: unknown): CompanionSettings {
+  const value = (raw ?? {}) as Partial<CompanionSettings>
+  return {
+    enabled: value.enabled === true,
+    port:
+      typeof value.port === 'number' && value.port >= 1024 && value.port <= 65535
+        ? Math.round(value.port)
+        : DEFAULT_SETTINGS.companion.port
+  }
+}
+
 function normalizeUi(base: UiSettings, patch: Partial<UiSettings> | undefined): UiSettings {
   const merged = { ...base, ...(patch ?? {}) }
   return {
@@ -245,6 +284,8 @@ function mergeSettings(base: AppSettings, patch: Partial<AppSettings>): AppSetti
     mcpServers: patch.mcpServers ? normalizeMcpServers(patch.mcpServers) : base.mcpServers,
     plugins: patch.plugins ? normalizePlugins(patch.plugins) : base.plugins,
     voice: normalizeVoice({ ...base.voice, ...(patch.voice ?? {}) }),
+    knowledge: normalizeKnowledge({ ...base.knowledge, ...(patch.knowledge ?? {}) }),
+    companion: normalizeCompanion({ ...base.companion, ...(patch.companion ?? {}) }),
     ui: normalizeUi(base.ui, patch.ui),
     onboardingDone:
       typeof patch.onboardingDone === 'boolean' ? patch.onboardingDone : base.onboardingDone

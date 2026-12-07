@@ -14,6 +14,7 @@ import type {
 
 let statusListener: ((status: OAuthStatus) => void) | null = null
 let anthropicPending: { verifier: string; state: string } | null = null
+const refreshInFlight = new Map<string, Promise<OAuthTokens>>()
 
 export function setOAuthStatusListener(listener: (status: OAuthStatus) => void): void {
   statusListener = listener
@@ -155,7 +156,14 @@ export async function ensureOAuthToken(
   if (expires && expires > Date.now() + 90_000) return provider
   if (!provider.oauth.refreshToken) return provider
 
-  const tokens = await refreshTokens(provider.presetId, provider.oauth)
+  let refresh = refreshInFlight.get(provider.presetId)
+  if (!refresh) {
+    refresh = refreshTokens(provider.presetId, provider.oauth).finally(() => {
+      refreshInFlight.delete(provider.presetId)
+    })
+    refreshInFlight.set(provider.presetId, refresh)
+  }
+  const tokens = await refresh
   const active = getSettings().provider
   if (active.presetId === provider.presetId) {
     return updateActiveProviderOAuth(tokens)

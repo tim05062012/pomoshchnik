@@ -7,6 +7,8 @@ import { getSettings } from './settings'
 import { mcpManager } from './mcp'
 import { pluginManager } from './plugins/manager'
 import { initUpdater, isInstallingUpdate } from './updater'
+import { warmKnowledgeIndex } from './rag'
+import { startCompanionServer } from './companion'
 
 app.setName('pomoshchnik')
 
@@ -162,6 +164,12 @@ if (!gotLock) {
     void pluginManager.sync(settings.plugins).catch((error) => {
       console.error('Не удалось запустить плагины:', error)
     })
+    setTimeout(() => warmKnowledgeIndex(), 1500)
+    if (settings.companion.enabled) {
+      void startCompanionServer(settings.companion).catch((error) => {
+        console.error('Companion server failed:', error)
+      })
+    }
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()

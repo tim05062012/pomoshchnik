@@ -5,6 +5,7 @@ import {
   Check,
   CloudSun,
   Coins,
+  Database,
   FolderOpen,
   Globe,
   Info,
@@ -19,6 +20,7 @@ import {
   RefreshCw,
   Server,
   Settings as SettingsIcon,
+  Smartphone,
   Sun,
   Type,
   X
@@ -26,6 +28,10 @@ import {
 import type {
   AppInfo,
   AppSettings,
+  CompanionInfo,
+  CompanionSettings,
+  KnowledgeSettings,
+  KnowledgeStatus,
   McpServerSettings,
   McpServerStatus,
   PluginStatus,
@@ -39,7 +45,16 @@ import { errorText } from '../utils'
 import { useI18n } from '../i18n'
 import { ProviderFields } from './ProviderFields'
 
-type Tab = 'model' | 'search' | 'files' | 'plugins' | 'mcp' | 'look' | 'about'
+type Tab =
+  | 'model'
+  | 'search'
+  | 'files'
+  | 'knowledge'
+  | 'mobile'
+  | 'plugins'
+  | 'mcp'
+  | 'look'
+  | 'about'
 
 interface Props {
   settings: AppSettings
@@ -78,6 +93,11 @@ export function SettingsModal({
   const [workspace, setWorkspace] = useState(settings.workspace)
   const [ui, setUi] = useState<UiSettings>(settings.ui)
   const [voice, setVoice] = useState<VoiceSettings>(settings.voice)
+  const [knowledge, setKnowledge] = useState<KnowledgeSettings>(settings.knowledge)
+  const [knowledgeStatus, setKnowledgeStatus] = useState<KnowledgeStatus | null>(null)
+  const [knowledgeBusy, setKnowledgeBusy] = useState(false)
+  const [companion, setCompanion] = useState<CompanionSettings>(settings.companion)
+  const [companionInfo, setCompanionInfo] = useState<CompanionInfo | null>(null)
   const [mcpText, setMcpText] = useState(JSON.stringify(settings.mcpServers, null, 2))
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null)
   const [error, setError] = useState('')
@@ -91,6 +111,8 @@ export function SettingsModal({
     { id: 'model', label: t('Модель'), icon: KeyRound },
     { id: 'search', label: t('Интернет'), icon: Globe },
     { id: 'files', label: t('Файлы'), icon: FolderOpen },
+    { id: 'knowledge', label: t('Знания'), icon: Database },
+    { id: 'mobile', label: t('Телефон'), icon: Smartphone },
     { id: 'plugins', label: t('Плагины'), icon: Puzzle },
     { id: 'mcp', label: 'MCP', icon: Plug },
     { id: 'look', label: t('Вид'), icon: Type },
@@ -102,7 +124,54 @@ export function SettingsModal({
       .getAppInfo()
       .then(setAppInfo)
       .catch(() => setAppInfo(null))
+    window.api
+      .getKnowledgeStatus()
+      .then(setKnowledgeStatus)
+      .catch(() => setKnowledgeStatus(null))
+    window.api
+      .getCompanionInfo()
+      .then(setCompanionInfo)
+      .catch(() => setCompanionInfo(null))
   }, [])
+
+  const rotateCompanion = async (): Promise<void> => {
+    try {
+      setCompanionInfo(await window.api.rotateCompanionCode())
+      notify(t('Новый код сопряжения создан'), 'success')
+    } catch (issue) {
+      notify(errorText(issue), 'error')
+    }
+  }
+
+  const resetCompanion = async (): Promise<void> => {
+    if (
+      !window.confirm(
+        t('Отключить все телефоны? Понадобится ввести новый код сопряжения.')
+      )
+    ) {
+      return
+    }
+    try {
+      setCompanionInfo(await window.api.resetCompanionAccess())
+      notify(t('Доступ для телефонов сброшен'), 'success')
+    } catch (issue) {
+      notify(errorText(issue), 'error')
+    }
+  }
+
+  const rebuildKnowledge = async (): Promise<void> => {
+    setKnowledgeBusy(true)
+    try {
+      const status = await window.api.rebuildKnowledge()
+      setKnowledgeStatus(status)
+      if (status.error) notify(status.error, 'error')
+      else notify(t('Индекс знаний обновлён'), 'success')
+    } catch (issue) {
+      notify(errorText(issue), 'error')
+    } finally {
+      setKnowledgeBusy(false)
+    }
+  }
 
   const pickFolder = async (): Promise<void> => {
     const selected = await window.api.pickWorkspace()
@@ -205,6 +274,8 @@ export function SettingsModal({
         search,
         workspace,
         voice,
+        knowledge,
+        companion,
         ui,
         mcpServers: parsed,
         onboardingDone: settings.onboardingDone
@@ -418,6 +489,217 @@ export function SettingsModal({
                     'Прикреплённые в чат файлы копируются в папку данных приложения — оригиналы остаются на месте.'
                   )}
                 </div>
+              </section>
+            ) : null}
+
+            {tab === 'knowledge' ? (
+              <section>
+                <h3>{t('Знания из рабочей папки')}</h3>
+                <p className="section-lead">
+                  {t(
+                    'Помощник индексирует документы, заметки и таблицы в рабочей папке и сам подставляет подходящие фрагменты в ответ. Всё хранится на компьютере.'
+                  )}
+                </p>
+                <div className="field">
+                  <span className="field-label">{t('Использовать знания из файлов')}</span>
+                  <div className="segmented">
+                    <button
+                      type="button"
+                      className={knowledge.enabled ? 'active' : ''}
+                      onClick={() => setKnowledge({ ...knowledge, enabled: true })}
+                    >
+                      {t('Включено')}
+                    </button>
+                    <button
+                      type="button"
+                      className={!knowledge.enabled ? 'active' : ''}
+                      onClick={() => setKnowledge({ ...knowledge, enabled: false })}
+                    >
+                      {t('Выключено')}
+                    </button>
+                  </div>
+                  <span className="field-hint">
+                    {t(
+                      'При каждом вопросе помощник ищет подходящие фрагменты и передаёт модели только их, а не всю папку.'
+                    )}
+                  </span>
+                </div>
+                <label className="field">
+                  <span className="field-label">{t('Сколько фрагментов подставлять')}</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={12}
+                    value={knowledge.maxResults}
+                    onChange={(event) =>
+                      setKnowledge({
+                        ...knowledge,
+                        maxResults: Math.max(1, Math.min(12, Number(event.target.value) || 4))
+                      })
+                    }
+                  />
+                </label>
+                <div className="knowledge-status">
+                  <div>
+                    <span className="about-label">{t('Проиндексировано')}</span>
+                    <span>
+                      {knowledgeStatus
+                        ? t('{files} файлов, {chunks} фрагментов', {
+                            files: knowledgeStatus.files,
+                            chunks: knowledgeStatus.chunks
+                          })
+                        : '—'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="about-label">{t('Обновлено')}</span>
+                    <span>
+                      {knowledgeStatus?.builtAt
+                        ? new Date(knowledgeStatus.builtAt).toLocaleString(
+                            locale === 'en' ? 'en-US' : 'ru-RU'
+                          )
+                        : '—'}
+                    </span>
+                  </div>
+                </div>
+                {knowledgeStatus?.building ? (
+                  <div className="oauth-waiting">
+                    <Loader2 size={14} className="spin" /> {t('Индексирую файлы…')}
+                  </div>
+                ) : null}
+                {knowledgeStatus?.error ? (
+                  <div className="inline-error">{knowledgeStatus.error}</div>
+                ) : null}
+                <div className="provider-actions">
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => void rebuildKnowledge()}
+                    disabled={knowledgeBusy}
+                  >
+                    {knowledgeBusy ? (
+                      <Loader2 size={16} className="spin" />
+                    ) : (
+                      <RefreshCw size={16} />
+                    )}
+                    {t('Обновить индекс')}
+                  </button>
+                </div>
+                <div className="info-box">
+                  {t(
+                    'Индексируются PDF, Word, Excel, PowerPoint, текстовые файлы и код. Файлы больше 4 МБ и служебные папки пропускаются.'
+                  )}
+                </div>
+              </section>
+            ) : null}
+
+            {tab === 'mobile' ? (
+              <section>
+                <h3>{t('Assistant на телефоне')}</h3>
+                <p className="section-lead">
+                  {t(
+                    'Подключите Android-телефон к этому компьютеру по Wi-Fi: чаты, модели и файлы останутся на ПК, а телефон будет только экраном. Сервер работает только в локальной сети.'
+                  )}
+                </p>
+                <div className="field">
+                  <span className="field-label">{t('Сервер для телефона')}</span>
+                  <div className="segmented">
+                    <button
+                      type="button"
+                      className={companion.enabled ? 'active' : ''}
+                      onClick={() => setCompanion({ ...companion, enabled: true })}
+                    >
+                      {t('Включено')}
+                    </button>
+                    <button
+                      type="button"
+                      className={!companion.enabled ? 'active' : ''}
+                      onClick={() => setCompanion({ ...companion, enabled: false })}
+                    >
+                      {t('Выключено')}
+                    </button>
+                  </div>
+                  <span className="field-hint">
+                    {t('Изменения применяются после нажатия «Сохранить».')}
+                  </span>
+                </div>
+                <label className="field">
+                  <span className="field-label">{t('Порт')}</span>
+                  <input
+                    type="number"
+                    min={1024}
+                    max={65535}
+                    value={companion.port}
+                    onChange={(event) =>
+                      setCompanion({
+                        ...companion,
+                        port: Math.max(1024, Math.min(65535, Number(event.target.value) || 47821))
+                      })
+                    }
+                  />
+                </label>
+
+                {companionInfo?.running ? (
+                  <div className="pairing-card">
+                    <div className="pairing-row">
+                      <span className="about-label">{t('Адрес')}</span>
+                      <code>
+                        {companionInfo.addresses.length
+                          ? `http://${companionInfo.addresses[0]}:${companionInfo.port}`
+                          : `http://<IP-компьютера>:${companionInfo.port}`}
+                      </code>
+                    </div>
+                    <div className="pairing-row">
+                      <span className="about-label">{t('Код сопряжения')}</span>
+                      <span className="pairing-code">{companionInfo.pairingCode}</span>
+                    </div>
+                    {companionInfo.pairingExpiresAt ? (
+                      <div className="pairing-row">
+                        <span className="about-label">{t('Код действует до')}</span>
+                        <span>
+                          {new Date(companionInfo.pairingExpiresAt).toLocaleTimeString(
+                            locale === 'en' ? 'en-US' : 'ru-RU',
+                            { hour: '2-digit', minute: '2-digit' }
+                          )}
+                        </span>
+                      </div>
+                    ) : null}
+                    <div className="provider-actions">
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-small"
+                        onClick={() => void rotateCompanion()}
+                      >
+                        <RefreshCw size={14} /> {t('Новый код')}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-small"
+                        onClick={() => void resetCompanion()}
+                      >
+                        {t('Сбросить доступ')}
+                      </button>
+                    </div>
+                  </div>
+                ) : companion.enabled ? (
+                  <div className="info-box">
+                    {t('Сервер запустится после сохранения настроек.')}
+                  </div>
+                ) : null}
+
+                <div className="info-box">
+                  {t(
+                    'В приложении Assistant на телефоне выберите «Подключиться к компьютеру», введите адрес и код. Телефон и ПК должны быть в одной Wi-Fi сети. Ключи API и файлы не покидают компьютер.'
+                  )}
+                </div>
+                <div className="field-hint">
+                  {t(
+                    'Если Windows спросит про доступ к сети, разрешите приложению частные сети.'
+                  )}
+                </div>
+                {companionInfo?.error ? (
+                  <div className="inline-error">{companionInfo.error}</div>
+                ) : null}
               </section>
             ) : null}
 

@@ -13,7 +13,9 @@ import {
   X
 } from 'lucide-react'
 import { PROVIDER_PRESETS, getProviderPreset } from '../../../shared/providers'
+import { formatTokens, resolveModelInfo } from '../../../shared/models'
 import type {
+  ModelInfo,
   OAuthStartResult,
   ProviderSettings,
   ProviderTestResult
@@ -30,7 +32,7 @@ interface Props {
 export function ProviderFields({ value, onChange, compact }: Props): React.JSX.Element {
   const { t, locale } = useI18n()
   const [showKey, setShowKey] = useState(false)
-  const [models, setModels] = useState<string[]>([])
+  const [models, setModels] = useState<ModelInfo[]>([])
   const [loadingModels, setLoadingModels] = useState(false)
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<ProviderTestResult | null>(null)
@@ -41,9 +43,12 @@ export function ProviderFields({ value, onChange, compact }: Props): React.JSX.E
   const [oauthError, setOauthError] = useState('')
 
   const preset = getProviderPreset(value.presetId)
-  const suggestedModels = models.length ? models : preset.models
+  const suggestedModels = models.length ? models.map((model) => model.id) : preset.models
   const authMethod = value.authMethod ?? (preset.oauth ? 'oauth' : 'apiKey')
   const connected = Boolean(value.oauth?.accessToken)
+  const selectedInfo =
+    models.find((model) => model.id === value.model) ??
+    resolveModelInfo({ model: value.model, override: value.contextWindow })
 
   useEffect(() => {
     const unsubscribe = window.api.onOAuthStatus(async (status) => {
@@ -94,7 +99,7 @@ export function ProviderFields({ value, onChange, compact }: Props): React.JSX.E
     setLoadingModels(true)
     setLocalError('')
     try {
-      const list = await window.api.listModels(value, locale)
+      const list = await window.api.listModelDetails(value, locale)
       setModels(list)
       if (!list.length) {
         setLocalError(t('Сервер не вернул список моделей. Впишите название вручную.'))
@@ -433,6 +438,19 @@ export function ProviderFields({ value, onChange, compact }: Props): React.JSX.E
             {t('Можно выбрать из подсказки или вписать название вручную.')}
           </div>
         ) : null}
+        {value.model ? (
+          <div className="field-hint">
+            {t('Окно контекста: {tokens} токенов ({source})', {
+              tokens: formatTokens(selectedInfo.contextWindow),
+              source:
+                selectedInfo.source === 'manual'
+                  ? t('задано вручную')
+                  : selectedInfo.source === 'provider'
+                    ? t('получено от провайдера')
+                    : t('из встроенного списка')
+            })}
+          </div>
+        ) : null}
       </label>
 
       {!compact ? (
@@ -461,6 +479,32 @@ export function ProviderFields({ value, onChange, compact }: Props): React.JSX.E
             />
             <span className="field-hint">
               {t('Меньше — точнее и суше, больше — живее и свободнее.')}
+            </span>
+          </label>
+          <label className="field">
+            <span className="field-label">{t('Окно контекста (токенов)')}</span>
+            <input
+              type="number"
+              min={1000}
+              step={1000}
+              value={value.contextWindow ?? ''}
+              placeholder={formatTokens(
+                resolveModelInfo({ model: value.model }).contextWindow
+              )}
+              onChange={(event) => {
+                const parsed = Number(event.target.value)
+                update({
+                  contextWindow:
+                    event.target.value && Number.isFinite(parsed) && parsed >= 1000
+                      ? Math.round(parsed)
+                      : undefined
+                })
+              }}
+            />
+            <span className="field-hint">
+              {t(
+                'Оставьте пустым — приложение определит размер автоматически и возьмёт из списка модели, если провайдер не сообщает его.'
+              )}
             </span>
           </label>
         </details>

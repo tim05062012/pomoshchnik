@@ -16,6 +16,7 @@ import type {
   Conversation,
   ConversationMeta,
   McpServerStatus,
+  ModelInfo,
   PluginStatus,
   SendMessagePayload,
   ToolCallView,
@@ -42,6 +43,7 @@ interface StreamState {
   toolCalls: ToolCallView[]
   status: string
   startedAt: number
+  context?: { used: number; limit: number }
 }
 
 function applyUi(ui: UiSettings): void {
@@ -64,6 +66,7 @@ export default function App(): React.JSX.Element {
   const [mcpStatuses, setMcpStatuses] = useState<McpServerStatus[]>([])
   const [pluginStatuses, setPluginStatuses] = useState<PluginStatus[]>([])
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({ state: 'idle' })
+  const [modelInfo, setModelInfo] = useState<ModelInfo | null>(null)
   const [dismissedUpdate, setDismissedUpdate] = useState<string | null>(null)
   const [showOnboarding, setShowOnboarding] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
@@ -144,6 +147,19 @@ export default function App(): React.JSX.Element {
           setStreams((prev) =>
             prev[conversationId]
               ? { ...prev, [conversationId]: { ...prev[conversationId], status: event.text } }
+              : prev
+          )
+          break
+        case 'context':
+          setStreams((prev) =>
+            prev[conversationId]
+              ? {
+                  ...prev,
+                  [conversationId]: {
+                    ...prev[conversationId],
+                    context: { used: event.usedTokens, limit: event.limitTokens }
+                  }
+                }
               : prev
           )
           break
@@ -249,12 +265,13 @@ export default function App(): React.JSX.Element {
 
     const load = async (): Promise<void> => {
       try {
-        const [appSettings, list, statuses, plugins, updates] = await Promise.all([
+        const [appSettings, list, statuses, plugins, updates, info] = await Promise.all([
           window.api.getSettings(),
           window.api.listConversations(),
           window.api.getMcpStatus(),
           window.api.getPluginStatus(),
-          window.api.getUpdateStatus()
+          window.api.getUpdateStatus(),
+          window.api.getModelInfo()
         ])
         if (!alive) return
         setSettings(appSettings)
@@ -263,11 +280,24 @@ export default function App(): React.JSX.Element {
         setMcpStatuses(statuses)
         setPluginStatuses(plugins)
         setUpdateStatus(updates)
+        setModelInfo(info)
+        const canLoadModels = appSettings.provider.authMethod === 'oauth'
+          ? Boolean(appSettings.provider.oauth?.accessToken)
+          : Boolean(appSettings.provider.apiKey)
+        if (canLoadModels) {
+          void window.api
+            .listModelDetails(appSettings.provider, appSettings.ui.locale)
+            .then(() => window.api.getModelInfo())
+            .then((detected) => {
+              if (alive) setModelInfo(detected)
+            })
+            .catch(() => undefined)
+        }
         setShowOnboarding(!appSettings.onboardingDone)
-        const hasCredentials = Boolean(
+        const hasAnyCredentials = Boolean(
           appSettings.provider.apiKey || appSettings.provider.oauth?.accessToken
         )
-        if (appSettings.onboardingDone && !hasCredentials) {
+        if (appSettings.onboardingDone && !hasAnyCredentials) {
           setShowSettings(true)
         }
       } catch (error) {
@@ -559,8 +589,12 @@ export default function App(): React.JSX.Element {
 
   const refreshSettings = async (): Promise<void> => {
     try {
-      const fresh = await window.api.getSettings()
+      const [fresh, info] = await Promise.all([
+        window.api.getSettings(),
+        window.api.getModelInfo()
+      ])
       setSettings(fresh)
+      setModelInfo(info)
       applyUi(fresh.ui)
     } catch {
       // ignore
@@ -571,6 +605,7 @@ export default function App(): React.JSX.Element {
     setSettings(saved)
     applyUi(saved.ui)
     setShowOnboarding(false)
+    void window.api.getModelInfo().then(setModelInfo).catch(() => undefined)
   }
 
   const handleOnboardingDone = (saved: AppSettings): void => {
@@ -803,6 +838,8 @@ export default function App(): React.JSX.Element {
               research={researchMode}
               onResearchChange={setResearchMode}
               voiceLanguage={settings?.voice.language ?? 'auto'}
+              context={currentStream?.context}
+              contextWindow={modelInfo?.contextWindow}
             />
           </div>
         </main>

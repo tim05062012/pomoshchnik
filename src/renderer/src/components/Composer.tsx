@@ -9,6 +9,7 @@ import {
   Square
 } from 'lucide-react'
 import type { AttachmentRef } from '../../../shared/types'
+import { formatTokens } from '../../../shared/models'
 import { useI18n } from '../i18n'
 import { AttachmentChip } from './Attachments'
 
@@ -28,6 +29,8 @@ interface Props {
   research: boolean
   onResearchChange: (value: boolean) => void
   voiceLanguage: 'auto' | 'ru' | 'en'
+  context?: { used: number; limit: number }
+  contextWindow?: number
 }
 
 export function Composer({
@@ -45,7 +48,9 @@ export function Composer({
   disabled,
   research,
   onResearchChange,
-  voiceLanguage
+  voiceLanguage,
+  context,
+  contextWindow
 }: Props): React.JSX.Element {
   const { t } = useI18n()
   const [sending, setSending] = useState(false)
@@ -245,6 +250,23 @@ export function Composer({
             {t('новая строка')}
           </span>
         )}
+        {context ? (
+          <span
+            className={`context-meter ${
+              context.used / Math.max(context.limit, 1) >= 0.85 ? 'warn' : ''
+            }`}
+            title={t('Контекст: {used} из {limit} токенов', {
+              used: context.used.toLocaleString(),
+              limit: context.limit.toLocaleString()
+            })}
+          >
+            {formatTokens(context.used)} / {formatTokens(context.limit)}
+          </span>
+        ) : contextWindow ? (
+          <span className="context-meter muted" title={t('Окно контекста модели')}>
+            {formatTokens(contextWindow)} {t('контекст')}
+          </span>
+        ) : null}
       </div>
     </div>
   )

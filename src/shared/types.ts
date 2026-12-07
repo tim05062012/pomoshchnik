@@ -125,6 +125,17 @@ export interface ProviderSettings {
   temperature: number
   authMethod?: 'apiKey' | 'oauth'
   oauth?: OAuthTokens
+  /** Manual context window override in tokens. Empty means auto-detect. */
+  contextWindow?: number
+}
+
+export interface ModelInfo {
+  id: string
+  contextWindow: number
+  maxOutput?: number
+  inputPrice?: number
+  outputPrice?: number
+  source: 'manual' | 'provider' | 'catalog' | 'default'
 }
 
 export interface SearchSettings {
@@ -162,6 +173,45 @@ export interface VoiceSettings {
   language: 'auto' | 'ru' | 'en'
 }
 
+export interface KnowledgeSettings {
+  enabled: boolean
+  maxResults: number
+}
+
+export interface KnowledgeStatus {
+  enabled: boolean
+  building: boolean
+  files: number
+  chunks: number
+  builtAt?: number
+  root: string
+  error?: string
+}
+
+export interface CompanionSettings {
+  enabled: boolean
+  port: number
+}
+
+export interface CompanionInfo {
+  enabled: boolean
+  running: boolean
+  port: number
+  addresses: string[]
+  pairingCode?: string
+  pairingExpiresAt?: number
+  clients: number
+  error?: string
+}
+
+export interface KnowledgeHit {
+  path: string
+  relative: string
+  name: string
+  snippet: string
+  score: number
+}
+
 export interface AppSettings {
   provider: ProviderSettings
   providerProfiles: Record<string, ProviderSettings>
@@ -170,6 +220,8 @@ export interface AppSettings {
   mcpServers: McpServerSettings[]
   plugins: PluginState[]
   voice: VoiceSettings
+  knowledge: KnowledgeSettings
+  companion: CompanionSettings
   ui: UiSettings
   onboardingDone: boolean
 }
@@ -201,6 +253,7 @@ export type AgentEvent =
   | { type: 'tool-start'; call: ToolCallView }
   | { type: 'tool-end'; call: ToolCallView }
   | { type: 'step'; index: number }
+  | { type: 'context'; usedTokens: number; limitTokens: number }
   | { type: 'done'; message: ChatMessage; conversation: ConversationMeta }
   | { type: 'error'; message: string }
   | { type: 'aborted'; message?: ChatMessage }

@@ -107,6 +107,7 @@ export async function refreshAnthropicOAuth(tokens: OAuthTokens): Promise<OAuthT
   return {
     ...next,
     refreshToken: next.refreshToken ?? tokens.refreshToken,
+    accountId: next.accountId ?? tokens.accountId,
     email: next.email ?? tokens.email
   }
 }

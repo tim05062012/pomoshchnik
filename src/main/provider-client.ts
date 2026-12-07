@@ -1,8 +1,12 @@
 import OpenAI from 'openai'
-import type { ProviderSettings, ProviderTestResult } from '../shared/types'
+import fs from 'node:fs'
+import path from 'node:path'
+import type { ModelInfo, ProviderSettings, ProviderTestResult } from '../shared/types'
 import { describeError } from './agent/errors'
 import { translate, type Locale } from '../shared/i18n'
 import { getProviderPreset } from '../shared/providers'
+import { catalogModelInfo, resolveModelInfo } from '../shared/models'
+import { cacheDir, ensureDir } from './paths'
 import { ensureOAuthToken } from './oauth'
 import { AnthropicOAuthClient } from './oauth/anthropic-client'
 import { ChatGptOAuthClient } from './oauth/chatgpt-client'
@@ -145,10 +149,120 @@ export async function testProvider(
   }
 }
 
-export async function listModels(
+interface RemoteModel {
+  id?: string
+  name?: string
+  context_length?: number
+  context_window?: number
+  max_context_length?: number
+  max_model_len?: number
+  max_completion_tokens?: number
+  max_output_tokens?: number
+  top_provider?: {
+    context_length?: number
+    max_completion_tokens?: number
+  }
+  pricing?: {
+    prompt?: string | number
+    completion?: string | number
+  }
+}
+
+const modelCache = new Map<string, ModelInfo>()
+let modelCacheLoaded = false
+
+function modelCacheFile(): string {
+  return path.join(cacheDir(), 'model-meta.json')
+}
+
+function modelCacheKey(provider: ProviderSettings, model = provider.model): string {
+  return `${provider.presetId}|${normalizeBaseUrl(provider.baseUrl)}|${model.trim()}`
+}
+
+function loadModelCache(): void {
+  if (modelCacheLoaded) return
+  modelCacheLoaded = true
+  try {
+    const raw = JSON.parse(fs.readFileSync(modelCacheFile(), 'utf8')) as {
+      models?: Record<string, ModelInfo>
+    }
+    for (const [key, value] of Object.entries(raw.models ?? {})) {
+      if (value && typeof value.contextWindow === 'number' && value.contextWindow > 0) {
+        modelCache.set(key, value)
+      }
+    }
+  } catch {
+    // no cache yet
+  }
+}
+
+function saveModelCache(): void {
+  try {
+    ensureDir(cacheDir())
+    const models: Record<string, ModelInfo> = {}
+    // Keep the cache small and predictable.
+    for (const [key, value] of [...modelCache.entries()].slice(-2000)) {
+      models[key] = value
+    }
+    fs.writeFileSync(modelCacheFile(), JSON.stringify({ models }, null, 2), 'utf8')
+  } catch {
+    // cache is best-effort
+  }
+}
+
+function numberValue(...values: unknown[]): number | undefined {
+  for (const value of values) {
+    const parsed = typeof value === 'string' ? Number(value) : value
+    if (typeof parsed === 'number' && Number.isFinite(parsed) && parsed > 0) return parsed
+  }
+  return undefined
+}
+
+function pricePerMillion(value: unknown): number | undefined {
+  const parsed = numberValue(value)
+  if (parsed === undefined) return undefined
+  // OpenRouter and most OpenAI-compatible APIs return USD per token.
+  return parsed < 0.01 ? parsed * 1_000_000 : parsed
+}
+
+function remoteInfo(item: RemoteModel): {
+  contextWindow?: number
+  maxOutput?: number
+  inputPrice?: number
+  outputPrice?: number
+} {
+  return {
+    contextWindow: numberValue(
+      item.context_length,
+      item.context_window,
+      item.max_context_length,
+      item.max_model_len,
+      item.top_provider?.context_length
+    ),
+    maxOutput: numberValue(
+      item.max_completion_tokens,
+      item.max_output_tokens,
+      item.top_provider?.max_completion_tokens
+    ),
+    inputPrice: pricePerMillion(item.pricing?.prompt),
+    outputPrice: pricePerMillion(item.pricing?.completion)
+  }
+}
+
+export function getModelInfo(provider: ProviderSettings): ModelInfo {
+  loadModelCache()
+  const remote = modelCache.get(modelCacheKey(provider))
+  return resolveModelInfo({
+    model: provider.model,
+    override: provider.contextWindow,
+    remote
+  })
+}
+
+async function fetchModelList(
   provider: ProviderSettings,
-  locale: Locale = 'ru'
-): Promise<string[]> {
+  locale: Locale
+): Promise<RemoteModel[]> {
   if (!provider.baseUrl.trim()) {
     throw new Error(translate(locale, 'Укажите адрес API (base URL).'))
   }
@@ -186,12 +300,51 @@ export async function listModels(
     )
   }
   const data = (await res.json()) as {
-    data?: Array<{ id?: string }>
-    models?: Array<{ id?: string; name?: string }>
+    data?: RemoteModel[]
+    models?: RemoteModel[]
   }
-  const list: Array<{ id?: string; name?: string }> = data.data ?? data.models ?? []
-  const ids = list
-    .map((item) => item.id ?? item.name ?? '')
-    .filter((id): id is string => Boolean(id))
-  return [...new Set(ids)].sort((a, b) => a.localeCompare(b))
+  return data.data ?? data.models ?? []
+}
+
+export async function listModelDetails(
+  provider: ProviderSettings,
+  locale: Locale = 'ru'
+): Promise<ModelInfo[]> {
+  const list = await fetchModelList(provider, locale)
+  loadModelCache()
+  const result: ModelInfo[] = []
+  const seen = new Set<string>()
+
+  for (const item of list) {
+    const id = (item.id ?? item.name ?? '').trim()
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    const info = resolveModelInfo({
+      model: id,
+      remote: remoteInfo(item)
+    })
+    modelCache.set(modelCacheKey(provider, id), info)
+    result.push(info)
+  }
+
+  // Make the built-in suggestions useful even when the provider returns no
+  // metadata for them.
+  const preset = getProviderPreset(provider.presetId)
+  for (const id of preset.models) {
+    if (seen.has(id)) continue
+    const catalog = catalogModelInfo(id)
+    if (!catalog) continue
+    result.push(resolveModelInfo({ model: id }))
+  }
+
+  saveModelCache()
+  return result.sort((a, b) => a.id.localeCompare(b.id))
+}
+
+export async function listModels(
+  provider: ProviderSettings,
+  locale: Locale = 'ru'
+): Promise<string[]> {
+  const details = await listModelDetails(provider, locale)
+  return [...new Set(details.map((item) => item.id))].sort((a, b) => a.localeCompare(b))
 }

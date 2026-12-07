@@ -1,0 +1,483 @@
+import { Capacitor, CapacitorHttp } from '@capacitor/core'
+
+export type Role = 'user' | 'assistant'
+
+export interface ChatMessage {
+  id: string
+  role: Role
+  content: string
+  createdAt: number
+  error?: string
+}
+
+export interface ConversationMeta {
+  id: string
+  title: string
+  createdAt: number
+  updatedAt: number
+  messageCount: number
+  pinned?: boolean
+}
+
+export interface Conversation extends ConversationMeta {
+  messages: ChatMessage[]
+}
+
+export interface Config {
+  mode: 'standalone' | 'companion'
+  presetId: string
+  baseUrl: string
+  apiKey: string
+  model: string
+  serverUrl: string
+  token: string
+  locale: 'ru' | 'en'
+}
+
+export interface Preset {
+  id: string
+  name: string
+  baseUrl: string
+  models: string[]
+  protocol?: 'openai' | 'anthropic'
+}
+
+export const PRESETS: Preset[] = [
+  {
+    id: 'openai',
+    name: 'OpenAI',
+    baseUrl: 'https://api.openai.com/v1',
+    models: ['gpt-5.6', 'gpt-5.6-mini', 'gpt-4.1', 'gpt-4.1-mini', 'gpt-4o-mini']
+  },
+  {
+    id: 'openrouter',
+    name: 'OpenRouter',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    models: [
+      'openai/gpt-5.6',
+      'anthropic/claude-sonnet-4.5',
+      'google/gemini-2.5-flash',
+      'deepseek/deepseek-chat-v3.1'
+    ]
+  },
+  {
+    id: 'deepseek',
+    name: 'DeepSeek',
+    baseUrl: 'https://api.deepseek.com/v1',
+    models: ['deepseek-chat', 'deepseek-reasoner']
+  },
+  {
+    id: 'gemini',
+    name: 'Google Gemini',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/',
+    models: ['gemini-3-pro-preview', 'gemini-2.5-pro', 'gemini-2.5-flash']
+  },
+  {
+    id: 'anthropic',
+    name: 'Anthropic Claude',
+    baseUrl: 'https://api.anthropic.com/v1',
+    models: ['claude-opus-4-5', 'claude-sonnet-4-5', 'claude-haiku-4-5'],
+    protocol: 'anthropic'
+  },
+  {
+    id: 'groq',
+    name: 'Groq',
+    baseUrl: 'https://api.groq.com/openai/v1',
+    models: ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b']
+  },
+  {
+    id: 'mistral',
+    name: 'Mistral',
+    baseUrl: 'https://api.mistral.ai/v1',
+    models: ['mistral-large-latest', 'mistral-medium-latest', 'codestral-latest']
+  },
+  {
+    id: 'xai',
+    name: 'xAI Grok',
+    baseUrl: 'https://api.x.ai/v1',
+    models: ['grok-4', 'grok-4-fast', 'grok-3']
+  },
+  {
+    id: 'qwen',
+    name: 'Qwen / DashScope',
+    baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
+    models: ['qwen3-max', 'qwen3-coder-plus', 'qwen3.5-plus']
+  },
+  {
+    id: 'custom',
+    name: 'Custom OpenAI-compatible',
+    baseUrl: '',
+    models: []
+  }
+]
+
+export function presetById(id: string): Preset {
+  return PRESETS.find((item) => item.id === id) ?? PRESETS[0]
+}
+
+export function normalizeUrl(url: string): string {
+  return url.trim().replace(/\/+$/, '')
+}
+
+export function guessContextWindow(model: string): number {
+  const id = model.toLowerCase()
+  if (/gpt-6|gpt-5|gpt-4\.1/.test(id)) return 400_000
+  if (/gpt-4o|o[34]/.test(id)) return id.includes('gpt-4o') ? 128_000 : 200_000
+  if (/claude/.test(id)) return 200_000
+  if (/gemini/.test(id)) return 1_048_576
+  if (/qwen3-coder-plus/.test(id)) return 1_000_000
+  if (/qwen/.test(id)) return 262_144
+  if (/deepseek/.test(id)) return 131_072
+  if (/grok|kimi|glm|command|minimax/.test(id)) return 200_000
+  if (/llama|mixtral|mistral/.test(id)) return 131_072
+  return 128_000
+}
+
+export function estimateTokens(text: string): number {
+  let ascii = 0
+  let wide = 0
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) < 128) ascii++
+    else wide++
+  }
+  return Math.ceil(ascii / 4 + wide / 2.2)
+}
+
+function friendlyError(data: unknown, status: number): string {
+  if (data && typeof data === 'object') {
+    const value = data as any
+    const message =
+      value.error?.message ?? value.error ?? value.message ?? value.detail
+    if (typeof message === 'string' && message.trim()) return message
+  }
+  if (typeof data === 'string' && data.trim()) return data.slice(0, 300)
+  return `HTTP ${status}`
+}
+
+async function requestJson(
+  url: string,
+  options: {
+    method?: string
+    headers?: Record<string, string>
+    body?: unknown
+    timeout?: number
+  } = {}
+): Promise<{ ok: boolean; status: number; data: any }> {
+  const method = options.method ?? 'GET'
+  const headers = options.headers ?? {}
+  if (Capacitor.isNativePlatform()) {
+    const response = await CapacitorHttp.request({
+      url,
+      method,
+      headers,
+      data: options.body,
+      connectTimeout: 30_000,
+      readTimeout: options.timeout ?? 180_000
+    })
+    return {
+      ok: response.status >= 200 && response.status < 300,
+      status: response.status,
+      data: response.data
+    }
+  }
+  const response = await fetch(url, {
+    method,
+    headers,
+    body: options.body === undefined ? undefined : JSON.stringify(options.body)
+  })
+  const text = await response.text()
+  let data: any = text
+  try {
+    data = text ? JSON.parse(text) : null
+  } catch {
+    // keep text
+  }
+  return { ok: response.ok, status: response.status, data }
+}
+
+function pruneHistory(
+  messages: ChatMessage[],
+  system: string,
+  model: string
+): Array<{ role: Role | 'system'; content: string }> {
+  const budget = Math.max(
+    4000,
+    guessContextWindow(model) - 8192 - estimateTokens(system) - 1000
+  )
+  const selected: ChatMessage[] = []
+  let used = 0
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]
+    if (!message.content.trim()) continue
+    const cost = estimateTokens(message.content)
+    if (selected.length >= 2 && used + cost > budget) break
+    selected.unshift(message)
+    used += cost
+  }
+  return [
+    { role: 'system', content: system },
+    ...selected.map((message) => ({
+      role: message.role,
+      content: message.content
+    }))
+  ]
+}
+
+async function sendOpenAICompatible(
+  config: Config,
+  messages: ChatMessage[]
+): Promise<string> {
+  const preset = presetById(config.presetId)
+  const base = normalizeUrl(config.baseUrl || preset.baseUrl)
+  const system =
+    config.locale === 'en'
+      ? 'You are Assistant, a concise and helpful AI assistant. Answer in the user language.'
+      : 'Ты Assistant — краткий и полезный ИИ-помощник. Отвечай на языке пользователя.'
+  const response = await requestJson(`${base}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${config.apiKey}`,
+      'Content-Type': 'application/json'
+    },
+    body: {
+      model: config.model,
+      messages: pruneHistory(messages, system, config.model),
+      temperature: 0.4,
+      stream: false
+    }
+  })
+  if (!response.ok) throw new Error(friendlyError(response.data, response.status))
+  const text = response.data?.choices?.[0]?.message?.content
+  if (typeof text === 'string' && text.trim()) return text.trim()
+  throw new Error(
+    config.locale === 'en' ? 'The model returned an empty answer' : 'Модель вернула пустой ответ'
+  )
+}
+
+async function sendAnthropic(config: Config, messages: ChatMessage[]): Promise<string> {
+  const base = normalizeUrl(config.baseUrl || 'https://api.anthropic.com/v1')
+  const system =
+    config.locale === 'en'
+      ? 'You are Assistant, a concise and helpful AI assistant.'
+      : 'Ты Assistant — краткий и полезный ИИ-помощник.'
+  const pruned = pruneHistory(messages, system, config.model)
+  const response = await requestJson(`${base}/messages`, {
+    method: 'POST',
+    headers: {
+      'x-api-key': config.apiKey,
+      'anthropic-version': '2023-06-01',
+      'Content-Type': 'application/json'
+    },
+    body: {
+      model: config.model,
+      max_tokens: 4096,
+      system,
+      messages: pruned
+        .filter((message) => message.role !== 'system')
+        .map((message) => ({ role: message.role, content: message.content }))
+    }
+  })
+  if (!response.ok) throw new Error(friendlyError(response.data, response.status))
+  const blocks = Array.isArray(response.data?.content) ? response.data.content : []
+  const text = blocks
+    .filter((block: any) => block?.type === 'text')
+    .map((block: any) => String(block.text ?? ''))
+    .join('\n')
+    .trim()
+  if (text) return text
+  throw new Error(
+    config.locale === 'en' ? 'Claude returned an empty answer' : 'Claude вернул пустой ответ'
+  )
+}
+
+export async function sendStandalone(
+  config: Config,
+  messages: ChatMessage[]
+): Promise<string> {
+  if (!config.apiKey.trim()) {
+    throw new Error(
+      config.locale === 'en' ? 'Enter an API key in settings.' : 'Введите API-ключ в настройках.'
+    )
+  }
+  if (!config.model.trim()) {
+    throw new Error(
+      config.locale === 'en' ? 'Choose a model in settings.' : 'Выберите модель в настройках.'
+    )
+  }
+  const preset = presetById(config.presetId)
+  if (preset.protocol === 'anthropic') return sendAnthropic(config, messages)
+  return sendOpenAICompatible(config, messages)
+}
+
+export async function pairCompanion(
+  serverUrl: string,
+  code: string
+): Promise<{ token: string; name: string; model: string }> {
+  const base = normalizeUrl(serverUrl)
+  if (!/^https?:\/\//i.test(base)) {
+    throw new Error('Адрес должен начинаться с http:// или https://')
+  }
+  const response = await requestJson(`${base}/api/pair`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: { code: code.trim() }
+  })
+  if (!response.ok || !response.data?.token) {
+    throw new Error(friendlyError(response.data, response.status))
+  }
+  return {
+    token: String(response.data.token),
+    name: String(response.data.server?.name ?? 'Assistant'),
+    model: String(response.data.server?.model ?? '')
+  }
+}
+
+function authorized(config: Config): Record<string, string> {
+  return {
+    Authorization: `Bearer ${config.token}`,
+    'Content-Type': 'application/json'
+  }
+}
+
+export async function listCompanionConversations(
+  config: Config
+): Promise<ConversationMeta[]> {
+  const response = await requestJson(
+    `${normalizeUrl(config.serverUrl)}/api/conversations`,
+    { headers: authorized(config) }
+  )
+  if (!response.ok) throw new Error(friendlyError(response.data, response.status))
+  return Array.isArray(response.data?.conversations) ? response.data.conversations : []
+}
+
+export async function getCompanionConversation(
+  config: Config,
+  id: string
+): Promise<Conversation> {
+  const response = await requestJson(
+    `${normalizeUrl(config.serverUrl)}/api/conversations/${encodeURIComponent(id)}`,
+    { headers: authorized(config) }
+  )
+  if (!response.ok || !response.data?.conversation) {
+    throw new Error(friendlyError(response.data, response.status))
+  }
+  return response.data.conversation
+}
+
+export async function createCompanionConversation(
+  config: Config
+): Promise<ConversationMeta> {
+  const response = await requestJson(
+    `${normalizeUrl(config.serverUrl)}/api/conversations`,
+    { method: 'POST', headers: authorized(config), body: {} }
+  )
+  if (!response.ok || !response.data?.conversation) {
+    throw new Error(friendlyError(response.data, response.status))
+  }
+  return response.data.conversation
+}
+
+export async function deleteCompanionConversation(
+  config: Config,
+  id: string
+): Promise<void> {
+  const response = await requestJson(
+    `${normalizeUrl(config.serverUrl)}/api/conversations/${encodeURIComponent(id)}`,
+    { method: 'DELETE', headers: authorized(config) }
+  )
+  if (!response.ok) throw new Error(friendlyError(response.data, response.status))
+}
+
+export interface AgentEvent {
+  type: string
+  text?: string
+  message?: any
+  call?: any
+  usedTokens?: number
+  limitTokens?: number
+}
+
+export async function streamCompanionChat(
+  config: Config,
+  payload: { conversationId: string; text: string; research?: boolean },
+  onEvent: (event: AgentEvent) => void,
+  signal: AbortSignal
+): Promise<void> {
+  const response = await fetch(`${normalizeUrl(config.serverUrl)}/api/chat`, {
+    method: 'POST',
+    headers: authorized(config),
+    body: JSON.stringify({ ...payload, attachments: [] }),
+    signal
+  })
+  if (!response.ok) {
+    const text = await response.text().catch(() => '')
+    throw new Error(text.slice(0, 300) || `HTTP ${response.status}`)
+  }
+  if (!response.body) throw new Error('No response stream')
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    const lines = buffer.split('\n')
+    buffer = lines.pop() ?? ''
+    for (const line of lines) {
+      const trimmed = line.trim()
+      if (!trimmed.startsWith('data:')) continue
+      const data = trimmed.slice(5).trim()
+      if (!data) continue
+      try {
+        onEvent(JSON.parse(data) as AgentEvent)
+      } catch {
+        // ignore malformed event
+      }
+    }
+  }
+}
+
+export function loadConfig(fallbackLocale: 'ru' | 'en'): Config {
+  try {
+    const raw = JSON.parse(localStorage.getItem('assistant.config') ?? 'null') as Partial<Config>
+    return {
+      mode: raw?.mode === 'companion' ? 'companion' : 'standalone',
+      presetId: typeof raw?.presetId === 'string' ? raw.presetId : 'openai',
+      baseUrl: typeof raw?.baseUrl === 'string' ? raw.baseUrl : PRESETS[0].baseUrl,
+      apiKey: typeof raw?.apiKey === 'string' ? raw.apiKey : '',
+      model: typeof raw?.model === 'string' && raw.model ? raw.model : PRESETS[0].models[0],
+      serverUrl: typeof raw?.serverUrl === 'string' ? raw.serverUrl : '',
+      token: typeof raw?.token === 'string' ? raw.token : '',
+      locale: raw?.locale === 'en' ? 'en' : fallbackLocale
+    }
+  } catch {
+    return {
+      mode: 'standalone',
+      presetId: 'openai',
+      baseUrl: PRESETS[0].baseUrl,
+      apiKey: '',
+      model: PRESETS[0].models[0],
+      serverUrl: '',
+      token: '',
+      locale: fallbackLocale
+    }
+  }
+}
+
+export function saveConfig(config: Config): void {
+  localStorage.setItem('assistant.config', JSON.stringify(config))
+}
+
+export function loadLocalConversations(): Conversation[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem('assistant.chats') ?? '[]')
+    return Array.isArray(raw) ? raw : []
+  } catch {
+    return []
+  }
+}
+
+export function saveLocalConversations(conversations: Conversation[]): void {
+  localStorage.setItem('assistant.chats', JSON.stringify(conversations.slice(0, 60)))
+}

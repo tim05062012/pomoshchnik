@@ -15,6 +15,9 @@ import { searchWeb, webTools } from '../tools/web'
 import { docTools } from '../tools/docs'
 import { pdfTools } from '../tools/pdf'
 import { manageTools } from '../tools/manage'
+import { knowledgePrompt, knowledgeTools } from '../tools/knowledge'
+import { searchKnowledge } from '../rag'
+import { estimateTokens } from '../../shared/models'
 import { pluginManager } from '../plugins/manager'
 import { localizeToolSummary, translate } from '../../shared/i18n'
 import {
@@ -27,7 +30,7 @@ import { makeCallView } from '../tools/types'
 import type { ToolDefinition, ToolContext, ToolOutcome } from '../tools/types'
 import { buildSystemPrompt } from './system-prompt'
 import { describeError } from './errors'
-import { createProviderClient } from '../provider-client'
+import { createProviderClient, getModelInfo } from '../provider-client'
 import type {
   AgentEvent,
   AttachmentRef,
@@ -38,15 +41,13 @@ import type {
 } from '../../shared/types'
 
 const MAX_STEPS = 12
-const HISTORY_CHAR_BUDGET = 90_000
 const TOOL_RESULT_LIMIT = 60_000
 const TOOL_TIMEOUT = 180_000
 
 const builtinTools = new Map<string, ToolDefinition>(
-  [...fsTools, ...webTools, ...docTools, ...pdfTools, ...manageTools].map((tool) => [
-    tool.name,
-    tool
-  ])
+  [...fsTools, ...webTools, ...docTools, ...pdfTools, ...manageTools, ...knowledgeTools].map(
+    (tool) => [tool.name, tool]
+  )
 )
 
 const activeRuns = new Map<string, AbortController>()
@@ -91,24 +92,172 @@ function labelFor(
   return name
 }
 
+function contentTokens(content: unknown): number {
+  if (typeof content === 'string') return estimateTokens(content)
+  if (Array.isArray(content)) {
+    let total = 0
+    for (const part of content) {
+      if (part?.type === 'text') total += estimateTokens(part.text)
+      else if (part?.type === 'image_url') total += 1000
+      else total += estimateTokens(part)
+    }
+    return total
+  }
+  return content ? estimateTokens(content) : 0
+}
+
+function messageTokens(message: Record<string, unknown>): number {
+  let total = 4
+  total += contentTokens(message.content)
+  if (message.tool_calls) total += estimateTokens(message.tool_calls)
+  if (typeof message.name === 'string') total += estimateTokens(message.name)
+  return total
+}
+
+export function estimateMessagesTokens(messages: Array<Record<string, unknown>>): number {
+  return messages.reduce((sum, message) => sum + messageTokens(message), 0)
+}
+
+function groupMessages(messages: Array<Record<string, unknown>>): Array<Array<Record<string, unknown>>> {
+  const groups: Array<Array<Record<string, unknown>>> = []
+  let index = 0
+  while (index < messages.length) {
+    const message = messages[index]
+    if (message.role === 'assistant' && Array.isArray(message.tool_calls) && message.tool_calls.length) {
+      let end = index + 1
+      while (end < messages.length && messages[end].role === 'tool') end++
+      groups.push(messages.slice(index, end))
+      index = end
+      continue
+    }
+    groups.push([message])
+    index++
+  }
+  return groups
+}
+
+function groupTokens(group: Array<Record<string, unknown>>): number {
+  return group.reduce((sum, message) => sum + messageTokens(message), 0)
+}
+
+/**
+ * Keep the system prompt and the newest conversation turns inside the model
+ * window. Assistant tool calls always travel together with their tool results.
+ */
+export function fitMessages(
+  messages: Array<Record<string, unknown>>,
+  budgetTokens: number
+): Array<Record<string, unknown>> {
+  const groups = groupMessages(messages)
+  const systemGroups = groups.filter((group) => group[0]?.role === 'system')
+  const otherGroups = groups.filter((group) => group[0]?.role !== 'system')
+
+  let used = systemGroups.reduce((sum, group) => sum + groupTokens(group), 0)
+  const kept: Array<Array<Record<string, unknown>>> = []
+  for (let index = otherGroups.length - 1; index >= 0; index--) {
+    const group = otherGroups[index]
+    const cost = groupTokens(group)
+    if (kept.length && used + cost > budgetTokens) break
+    kept.unshift(group)
+    used += cost
+  }
+
+  const trimmed = kept.length < otherGroups.length
+  const note: Record<string, unknown> = {
+    role: 'system',
+    content:
+      '[Earlier messages were omitted to fit the model context window. Continue from the messages below.]'
+  }
+  const result: Array<Record<string, unknown>> = [
+    ...systemGroups.flat(),
+    ...(trimmed ? [note] : []),
+    ...kept.flat()
+  ]
+
+  // A single message (a long attachment or tool result) can still exceed the
+  // budget. Shrink the largest non-system payload until it fits.
+  let guard = 0
+  while (estimateMessagesTokens(result) > budgetTokens && guard++ < 32) {
+    let target: Record<string, unknown> | null = null
+    let targetTokens = 0
+    for (const message of result) {
+      if (message.role === 'system') continue
+      const tokens = messageTokens(message)
+      if (tokens > targetTokens) {
+        target = message
+        targetTokens = tokens
+      }
+    }
+    if (!target || targetTokens < 80) break
+
+    if (Array.isArray(target.tool_calls)) {
+      const call = [...target.tool_calls]
+        .reverse()
+        .find(
+          (item: any) =>
+            typeof item?.function?.arguments === 'string' &&
+            item.function.arguments.length > 200
+        )
+      if (call) {
+        const args = String(call.function.arguments)
+        call.function.arguments = `${args.slice(0, Math.floor(args.length / 2))}…`
+        continue
+      }
+    }
+
+    if (typeof target.content === 'string' && target.content.length > 160) {
+      const keep = Math.max(160, Math.floor(target.content.length / 2))
+      target.content = `${target.content.slice(0, keep).trimEnd()}\n[…обрезано]`
+      continue
+    }
+    if (Array.isArray(target.content)) {
+      const part = [...target.content]
+        .reverse()
+        .find((item: any) => item?.type === 'text' && String(item.text ?? '').length > 160)
+      if (part) {
+        part.text = String(part.text).slice(0, Math.floor(String(part.text).length / 2)) + '…'
+        continue
+      }
+    }
+    break
+  }
+
+  return result
+}
+
 async function buildHistory(
   messages: ChatMessage[],
-  currentUserMessageId: string
+  currentUserMessageId: string,
+  budgetTokens: number
 ): Promise<Array<Record<string, unknown>>> {
   const selected: ChatMessage[] = []
   let used = 0
+  let trimmed = false
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i]
     if (message.role === 'assistant' && !message.content.trim()) continue
     const cost =
-      message.content.length +
-      (message.attachments ?? []).reduce((sum, a) => sum + (a.extractedText?.length ?? 0), 0)
-    if (selected.length >= 2 && used + cost > HISTORY_CHAR_BUDGET) break
+      estimateTokens(message.content) +
+      (message.attachments ?? []).reduce(
+        (sum, attachment) => sum + estimateTokens(attachment.extractedText ?? ''),
+        0
+      )
+    if (selected.length >= 2 && used + cost > budgetTokens) {
+      trimmed = true
+      break
+    }
     selected.unshift(message)
-    used += Math.min(cost, HISTORY_CHAR_BUDGET)
+    used += cost
   }
 
   const result: Array<Record<string, unknown>> = []
+  if (trimmed) {
+    result.push({
+      role: 'system',
+      content:
+        '[Earlier messages in this conversation were trimmed to fit the context window.]'
+    })
+  }
 
   for (const message of selected) {
     if (message.role === 'assistant') {
@@ -388,7 +537,11 @@ async function runAgent(
     const conversation = getConversation(conversationId)
     if (!conversation) throw new Error('Беседа не найдена')
 
-    if (!provider.apiKey && !/localhost|127\.0\.0\.1/.test(provider.baseUrl)) {
+    const hasCredentials =
+      provider.authMethod === 'oauth'
+        ? Boolean(provider.oauth?.accessToken)
+        : Boolean(provider.apiKey)
+    if (!hasCredentials && !/localhost|127\.0\.0\.1/.test(provider.baseUrl)) {
       throw new Error(
         'Не настроен ключ API. Откройте «Настройки» и вставьте ключ провайдера — после этого можно общаться.'
       )
@@ -398,13 +551,46 @@ async function runAgent(
     }
 
     const client = await createProviderClient(provider)
+    const tools = toolsForModel()
+    const modelInfo = getModelInfo(provider)
+    const systemPromptText = buildSystemPrompt(workspace, locale, research)
+    const toolTokens = tools.length ? estimateTokens(JSON.stringify(tools)) : 0
+    const outputReserve = Math.max(
+      2048,
+      Math.min(modelInfo.maxOutput ?? 8192, 16_384)
+    )
+    const inputBudget = Math.max(
+      6000,
+      modelInfo.contextWindow - toolTokens - outputReserve - 1024
+    )
 
+    let ragText = ''
+    if (settings.knowledge.enabled && text.trim().length >= 4) {
+      emit({ type: 'status', text: translate(locale, 'Ищу в файлах…') })
+      try {
+        const hits = await searchKnowledge(
+          text.trim().slice(0, 4000),
+          settings.knowledge.maxResults
+        )
+        if (hits.length) {
+          ragText = knowledgePrompt(hits, locale)
+        }
+      } catch {
+        // The index is optional; chat must continue even if it is unavailable.
+      }
+    }
+
+    const historyBudget = Math.max(
+      2500,
+      inputBudget - estimateTokens(systemPromptText) - estimateTokens(ragText) - 600
+    )
     const messages: Array<Record<string, unknown>> = [
       {
         role: 'system',
-        content: buildSystemPrompt(workspace, locale, research)
+        content: systemPromptText
       },
-      ...(await buildHistory(conversation.messages, userMessage.id))
+      ...(ragText ? [{ role: 'system', content: ragText }] : []),
+      ...(await buildHistory(conversation.messages, userMessage.id, historyBudget))
     ]
 
     if (research && text.trim()) {
@@ -429,7 +615,6 @@ async function runAgent(
       }
     }
 
-    const tools = toolsForModel()
     const ctx: ToolContext = {
       workspace,
       conversationId,
@@ -443,6 +628,14 @@ async function runAgent(
     for (let step = 0; step < MAX_STEPS; step++) {
       if (signal.aborted) throw new Error('__aborted__')
       emit({ type: 'step', index: step })
+
+      const fitted = fitMessages(messages, inputBudget)
+      messages.splice(0, messages.length, ...fitted)
+      emit({
+        type: 'context',
+        usedTokens: estimateMessagesTokens(messages) + toolTokens,
+        limitTokens: modelInfo.contextWindow
+      })
 
       const params: Record<string, unknown> = {
         model: provider.model,

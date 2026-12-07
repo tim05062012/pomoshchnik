@@ -29,9 +29,22 @@ import { exportConversation } from './chat-export'
 import { captureScreen, listWorkspaceTree, previewFile, transcribeAudio, trashFile } from './files'
 import { mcpManager, testMcpServer } from './mcp'
 import { pluginManager } from './plugins/manager'
-import { listModels, testProvider } from './provider-client'
+import { getModelInfo, listModelDetails, listModels, testProvider } from './provider-client'
 import { checkForUpdates, getUpdateStatus, installUpdate } from './updater'
 import { completeOAuth, cancelOAuth, setOAuthStatusListener, startOAuth } from './oauth'
+import {
+  getKnowledgeStatus,
+  invalidateKnowledgeIndex,
+  rebuildKnowledgeIndex,
+  searchKnowledge,
+  warmKnowledgeIndex
+} from './rag'
+import {
+  getCompanionInfo,
+  resetCompanionAccess,
+  restartCompanionServer,
+  rotateCompanionPairingCode
+} from './companion'
 import type { OAuthProviderId, ProviderPresetId } from '../shared/types'
 import { setSearchSettingsProvider } from './tools/web'
 import { translate } from '../shared/i18n'
@@ -115,7 +128,25 @@ export function registerIpc(): void {
   })
 
   ipcMain.handle('settings:save', (_event, patch: Partial<AppSettings>) => {
+    const previous = getSettings()
     const settings = saveSettings(patch)
+    if (
+      settings.workspace !== previous.workspace ||
+      settings.knowledge.enabled !== previous.knowledge.enabled
+    ) {
+      invalidateKnowledgeIndex()
+      if (settings.knowledge.enabled) {
+        setTimeout(() => warmKnowledgeIndex(), 300)
+      }
+    }
+    if (
+      settings.companion.enabled !== previous.companion.enabled ||
+      settings.companion.port !== previous.companion.port
+    ) {
+      void restartCompanionServer().catch((error) => {
+        console.error('Companion server restart failed:', error)
+      })
+    }
     void mcpManager.sync(settings.mcpServers).catch((error) => {
       console.error('MCP sync failed:', error)
     })
@@ -147,6 +178,27 @@ export function registerIpc(): void {
     async (_event, provider: ProviderSettings, locale: 'ru' | 'en' = 'ru') => {
       return listModels(provider, locale)
     }
+  )
+
+  ipcMain.handle(
+    'settings:listModelDetails',
+    async (_event, provider: ProviderSettings, locale: 'ru' | 'en' = 'ru') => {
+      return listModelDetails(provider, locale)
+    }
+  )
+
+  ipcMain.handle('settings:modelInfo', () => getModelInfo(getSettings().provider))
+
+  ipcMain.handle('companion:info', () => getCompanionInfo())
+  ipcMain.handle('companion:rotate', () => rotateCompanionPairingCode())
+  ipcMain.handle('companion:reset', () => resetCompanionAccess())
+
+  ipcMain.handle('knowledge:status', () => getKnowledgeStatus())
+  ipcMain.handle('knowledge:rebuild', () => rebuildKnowledgeIndex())
+  ipcMain.handle(
+    'knowledge:search',
+    (_event, payload: { query: string; limit?: number }) =>
+      searchKnowledge(payload.query ?? '', payload.limit ?? 4)
   )
 
   ipcMain.handle('settings:testMcp', async (_event, config: McpServerSettings) => {

@@ -105,17 +105,44 @@ try {
   })
   page.on('pageerror', (error) => console.log('[page error]', error.message))
 
-  page.on('console', (message) => {
-    if (message.type() === 'error') console.log('[console error]', message.text())
-  })
-  page.on('pageerror', (error) => console.log('[page error]', error.message))
-
   if (!(await page.locator('.empty-state').count())) {
     await page.waitForSelector('.empty-state', { timeout: 20_000 })
   }
   const initialSettings = await page.evaluate(() => window.api.getSettings())
   console.log('provider:', initialSettings.provider.presetId, initialSettings.provider.baseUrl)
+  const modelInfo = await page.evaluate(() => window.api.getModelInfo())
+  console.log('context window:', modelInfo.contextWindow, modelInfo.source)
+  if (!modelInfo.contextWindow) throw new Error('Model context window was not detected')
+
+  const modelDetails = await page.evaluate(
+    (provider) => window.api.listModelDetails(provider, 'en'),
+    initialSettings.provider
+  )
+  const mockInfo = modelDetails.find((item) => item.id === 'mock-model')
+  if (!mockInfo || mockInfo.contextWindow !== 64000 || mockInfo.source !== 'provider') {
+    throw new Error('Provider model metadata was not parsed')
+  }
+  const detectedInfo = await page.evaluate(() => window.api.getModelInfo())
+  if (detectedInfo.contextWindow !== 64000 || detectedInfo.source !== 'provider') {
+    throw new Error('Detected context window was not cached')
+  }
+  console.log('detected context window:', detectedInfo.contextWindow, detectedInfo.source)
+  if (!(await page.locator('.context-meter').count())) {
+    throw new Error('Context meter is not rendered')
+  }
   await page.screenshot({ path: path.join(screenshots, 'packaged-empty.png') })
+
+  await page.click('.topbar-settings')
+  await page.waitForSelector('.settings-modal', { timeout: 10_000 })
+  await page.getByRole('button', { name: 'Knowledge' }).click()
+  await page.waitForTimeout(300)
+  const knowledgeTabText = await page.locator('.settings-content').innerText()
+  if (!knowledgeTabText.includes('Knowledge from your working folder')) {
+    throw new Error('Knowledge settings tab is missing')
+  }
+  await page.screenshot({ path: path.join(screenshots, 'packaged-knowledge.png') })
+  await page.locator('.modal-footer .btn-ghost').click()
+  await page.waitForTimeout(300)
 
   await page.fill('.composer-input', 'Сделай PDF с инструкцией')
   await page.click('.send-button')
@@ -130,6 +157,19 @@ try {
   if (!pdf) throw new Error('PDF не создан в упакованной версии')
   if (fs.statSync(path.join(workspace, pdf)).size < 1000) {
     throw new Error('PDF в упакованной версии слишком маленький')
+  }
+
+  const knowledge = await page.evaluate(() => window.api.rebuildKnowledge())
+  console.log('knowledge index:', knowledge.files, 'files,', knowledge.chunks, 'chunks')
+  if (knowledge.files < 1 || knowledge.chunks < 1) {
+    throw new Error('Knowledge index did not index the workspace')
+  }
+  const knowledgeHits = await page.evaluate(() =>
+    window.api.searchKnowledge('русским текстом', 5)
+  )
+  console.log('knowledge search hits:', knowledgeHits.length)
+  if (!knowledgeHits.length || !knowledgeHits[0].relative.endsWith('.pdf')) {
+    throw new Error('Knowledge search did not find the PDF')
   }
 
   const pdfPreview = await page.evaluate(

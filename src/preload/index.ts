@@ -4,14 +4,18 @@ import type {
   AppInfo,
   AppSettings,
   AttachmentRef,
+  CompanionInfo,
   ChatMessage,
   Conversation,
   ConversationMeta,
   FileEntry,
   FilePreview,
   GeneratedFile,
+  KnowledgeHit,
+  KnowledgeStatus,
   McpServerSettings,
   McpServerStatus,
+  ModelInfo,
   OAuthProviderId,
   OAuthStartResult,
   OAuthStatus,
@@ -56,6 +60,23 @@ const api = {
     ipcRenderer.invoke('settings:testProvider', provider, locale),
   listModels: (provider: ProviderSettings, locale: 'ru' | 'en' = 'ru'): Promise<string[]> =>
     ipcRenderer.invoke('settings:listModels', provider, locale),
+  listModelDetails: (
+    provider: ProviderSettings,
+    locale: 'ru' | 'en' = 'ru'
+  ): Promise<ModelInfo[]> =>
+    ipcRenderer.invoke('settings:listModelDetails', provider, locale),
+  getModelInfo: (): Promise<ModelInfo> => ipcRenderer.invoke('settings:modelInfo'),
+
+  getCompanionInfo: (): Promise<CompanionInfo> => ipcRenderer.invoke('companion:info'),
+  rotateCompanionCode: (): Promise<CompanionInfo> => ipcRenderer.invoke('companion:rotate'),
+  resetCompanionAccess: (): Promise<CompanionInfo> => ipcRenderer.invoke('companion:reset'),
+
+  getKnowledgeStatus: (): Promise<KnowledgeStatus> =>
+    ipcRenderer.invoke('knowledge:status'),
+  rebuildKnowledge: (): Promise<KnowledgeStatus> =>
+    ipcRenderer.invoke('knowledge:rebuild'),
+  searchKnowledge: (query: string, limit = 4): Promise<KnowledgeHit[]> =>
+    ipcRenderer.invoke('knowledge:search', { query, limit }),
   testMcp: (config: McpServerSettings): Promise<McpServerStatus> =>
     ipcRenderer.invoke('settings:testMcp', config),
   getMcpStatus: (): Promise<McpServerStatus[]> => ipcRenderer.invoke('mcp:status'),
