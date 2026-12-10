@@ -3,10 +3,12 @@ import {
   ArrowUp,
   Check,
   ChevronLeft,
+  Download,
   Link2,
   Loader2,
   MessageSquarePlus,
   Plug,
+  RefreshCw,
   Settings,
   Square,
   Trash2,
@@ -33,6 +35,14 @@ import {
   streamCompanionChat
 } from './api'
 import { MqttSync, buildAccountCode, buildDeviceId, type MqttStatus } from './mqttSync'
+import {
+  checkForUpdate,
+  currentVersion,
+  downloadAndInstall,
+  isAndroid,
+  isNewer,
+  type UpdateInfo
+} from './updater'
 import { renderMarkdown } from './markdown'
 
 type Screen = 'chat' | 'settings' | 'chats'
@@ -158,6 +168,11 @@ export default function App(): React.JSX.Element {
   const [syncMessage, setSyncMessage] = useState('')
   const [syncError, setSyncError] = useState('')
   const [mqttStatus, setMqttStatus] = useState<MqttStatus | null>(null)
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null)
+  const [updateProgress, setUpdateProgress] = useState<number | null>(null)
+  const [updateBusy, setUpdateBusy] = useState(false)
+  const [updateMessage, setUpdateMessage] = useState('')
+  const [appVersion, setAppVersion] = useState('—')
   const mqttRef = useRef<MqttSync | null>(null)
   const localChatsRef = useRef<Conversation[]>([])
   const [settingsSaved, setSettingsSaved] = useState(false)
@@ -510,6 +525,60 @@ export default function App(): React.JSX.Element {
     localChatsRef.current = localChats
   }, [localChats])
 
+  const checkUpdates = async (quiet = true): Promise<void> => {
+    if (!isAndroid()) return
+    try {
+      const info = await checkForUpdate()
+      if (info && isNewer(info.latestVersion, info.currentVersion)) {
+        setUpdateInfo(info)
+        setUpdateMessage('')
+      } else if (!quiet) {
+        setUpdateMessage('У вас последняя версия')
+        setUpdateInfo(null)
+      }
+    } catch (issue) {
+      if (!quiet) {
+        setUpdateMessage(issue instanceof Error ? issue.message : String(issue))
+      }
+    }
+  }
+
+  const installUpdate = async (): Promise<void> => {
+    if (!updateInfo || updateBusy) return
+    setUpdateBusy(true)
+    setUpdateProgress(0)
+    setUpdateMessage('')
+    try {
+      const result = await downloadAndInstall(updateInfo, setUpdateProgress)
+      if (!result.ok) {
+        setUpdateMessage(result.message ?? 'Не удалось запустить установку')
+      } else {
+        setUpdateMessage('Откройте установщик и подтвердите обновление')
+      }
+    } catch (issue) {
+      setUpdateMessage(issue instanceof Error ? issue.message : String(issue))
+    } finally {
+      setUpdateBusy(false)
+      setUpdateProgress(null)
+    }
+  }
+
+  useEffect(() => {
+    void currentVersion().then(setAppVersion)
+    const timer = window.setTimeout(() => void checkUpdates(true), 5000)
+    const interval = window.setInterval(() => void checkUpdates(true), 6 * 60 * 60 * 1000)
+    const onVisible = (): void => {
+      if (document.visibilityState === 'visible') void checkUpdates(true)
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      window.clearTimeout(timer)
+      window.clearInterval(interval)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   useEffect(() => {
     if (!config.mqttDeviceId) updateConfig({ mqttDeviceId: buildDeviceId() })
     // Run once on mount.
@@ -578,6 +647,33 @@ export default function App(): React.JSX.Element {
           </button>
         </div>
       </header>
+
+      {updateInfo ? (
+        <div className="update-banner">
+          <Download size={18} />
+          <div>
+            <strong>Доступно обновление {updateInfo.latestVersion}</strong>
+            <span>
+              {updateProgress !== null
+                ? `Скачивание… ${updateProgress}%`
+                : 'Скачайте и установите новую версию.'}
+            </span>
+            {updateProgress !== null ? (
+              <div className="update-progress">
+                <span style={{ width: `${updateProgress}%` }} />
+              </div>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            className="primary compact"
+            disabled={updateBusy}
+            onClick={() => void installUpdate()}
+          >
+            {updateBusy ? <Loader2 size={15} className="spin" /> : 'Обновить'}
+          </button>
+        </div>
+      ) : null}
 
       {screen === 'chat' ? (
         <>
@@ -777,6 +873,34 @@ export default function App(): React.JSX.Element {
                   Отправить
                 </button>
               </div>
+            </div>
+
+            <div className="field">
+              <label>Обновления</label>
+              <span className="hint">Версия {appVersion}</span>
+              <div className="sync-buttons">
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => void checkUpdates(false)}
+                >
+                  <RefreshCw size={15} /> Проверить
+                </button>
+                <button
+                  type="button"
+                  className="primary compact"
+                  disabled={!updateInfo || updateBusy}
+                  onClick={() => void installUpdate()}
+                >
+                  <Download size={15} /> Обновить
+                </button>
+              </div>
+              {updateMessage ? <span className="hint">{updateMessage}</span> : null}
+              {updateProgress !== null ? (
+                <div className="update-progress">
+                  <span style={{ width: `${updateProgress}%` }} />
+                </div>
+              ) : null}
             </div>
 
             {config.mode === 'standalone' ? (

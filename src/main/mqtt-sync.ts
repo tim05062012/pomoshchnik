@@ -29,7 +29,7 @@ let lastMessage: string | undefined
 let lastSyncAt: number | undefined
 let publishTimer: NodeJS.Timeout | null = null
 let initialPublishTimer: NodeJS.Timeout | null = null
-let publishInFlight = false
+let publishTask: Promise<void> | null = null
 let lastPublishedHash = ''
 let lastPublishedChunks = 0
 let pendingMeta: { updatedAt: number; chunks: number } | null = null
@@ -96,42 +96,59 @@ function snapshot(): SyncPayload {
   }
 }
 
-function publishSnapshot(force = false): void {
-  if (!client || !connected || publishInFlight) return
+function publishMessage(target: MqttClient, topic: string, value: string): Promise<void> {
+  return new Promise((resolve) => {
+    target.publish(topic, value, { retain: true, qos: 1 }, (error) => {
+      if (error) lastError = error.message
+      resolve()
+    })
+  })
+}
+
+async function doPublish(force: boolean): Promise<void> {
+  if (!client || !connected) return
   const code = accountCode()
   if (!code) return
+  const target = client
   const { topic, key } = derive(code)
-  const payload = snapshot()
-  if (!payload.conversations.length) return
-  const hash = payloadHash(payload)
-  if (!force && hash === lastPublishedHash) return
-  publishInFlight = true
   try {
+    const payload = snapshot()
+    if (!payload.conversations.length) return
+    const hash = payloadHash(payload)
+    if (!force && hash === lastPublishedHash) return
     const encrypted = encrypt(JSON.stringify(payload), key)
     const chunks: string[] = []
     for (let index = 0; index < encrypted.length; index += CHUNK_SIZE) {
       chunks.push(encrypted.slice(index, index + CHUNK_SIZE))
     }
+    const writes: Promise<void>[] = []
     for (let index = 0; index < chunks.length; index++) {
-      client.publish(`${topic}/chunk/${index}`, chunks[index], { retain: true, qos: 0 })
+      writes.push(publishMessage(target, `${topic}/chunk/${index}`, chunks[index]))
     }
     for (let index = chunks.length; index < lastPublishedChunks; index++) {
-      client.publish(`${topic}/chunk/${index}`, '', { retain: true, qos: 0 })
+      writes.push(publishMessage(target, `${topic}/chunk/${index}`, ''))
     }
-    lastPublishedChunks = chunks.length
-    client.publish(
+    await Promise.all(writes)
+    await publishMessage(
+      target,
       `${topic}/meta`,
-      JSON.stringify({ updatedAt: payload.updatedAt, chunks: chunks.length }),
-      { retain: true, qos: 0 }
+      JSON.stringify({ updatedAt: payload.updatedAt, chunks: chunks.length })
     )
+    lastPublishedChunks = chunks.length
     lastPublishedHash = hash
     lastSyncAt = Date.now()
     lastMessage = 'Отправлено в MQTT'
   } catch (error) {
     lastError = error instanceof Error ? error.message : String(error)
-  } finally {
-    publishInFlight = false
   }
+}
+
+function publishSnapshot(force = false): Promise<void> {
+  if (publishTask) return publishTask
+  publishTask = doPublish(force).finally(() => {
+    publishTask = null
+  })
+  return publishTask
 }
 
 function applyRemote(): void {
@@ -285,9 +302,13 @@ export function stopMqttSync(): void {
   disconnect()
 }
 
-export function syncMqttNow(): SyncStatus {
+export async function syncMqttNow(): Promise<SyncStatus> {
   startMqttSync()
-  publishSnapshot(true)
+  const deadline = Date.now() + 10_000
+  while (!connected && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 200))
+  }
+  await publishSnapshot(true)
   return getMqttStatus()
 }
 
@@ -296,7 +317,7 @@ export function getMqttStatus(): SyncStatus {
   return {
     enabled: settings.sync.enabled && settings.sync.mode === 'mqtt',
     folder: settings.sync.mqttUrl,
-    syncing: publishInFlight,
+    syncing: publishTask !== null,
     connected,
     lastSyncAt,
     message: lastMessage,

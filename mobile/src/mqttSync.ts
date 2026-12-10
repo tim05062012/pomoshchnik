@@ -110,6 +110,7 @@ export class MqttSync {
   private lastHash = ''
   private lastChunks = 0
   private publishing = false
+  private publishTask: Promise<void> = Promise.resolve()
 
   constructor(
     private readonly config: Config,
@@ -170,38 +171,51 @@ export class MqttSync {
   }
 
   async publish(force = false): Promise<void> {
-    if (!this.client || !this.key || this.publishing) return
+    if (this.publishing) return this.publishTask
     this.publishing = true
-    try {
-      const payload = snapshot(this.getConversations(), { ui: { locale: this.config.locale } })
-      if (!payload.conversations.length) return
-      const hash = await hashText(JSON.stringify(payload))
-      if (!force && hash === this.lastHash) return
-      const encrypted = await encrypt(JSON.stringify(payload), this.key)
-      const chunks: string[] = []
-      for (let index = 0; index < encrypted.length; index += CHUNK_SIZE) {
-        chunks.push(encrypted.slice(index, index + CHUNK_SIZE))
-      }
-      for (let index = 0; index < chunks.length; index++) {
-        this.client.publish(`${this.topic}/chunk/${index}`, chunks[index], {
-          retain: true,
-          qos: 0
-        })
-      }
-      for (let index = chunks.length; index < this.lastChunks; index++) {
-        this.client.publish(`${this.topic}/chunk/${index}`, '', { retain: true, qos: 0 })
-      }
-      this.lastChunks = chunks.length
-      this.client.publish(
-        `${this.topic}/meta`,
-        JSON.stringify({ updatedAt: payload.updatedAt, chunks: chunks.length }),
-        { retain: true, qos: 0 }
-      )
-      this.lastHash = hash
-      this.onStatus({ connected: true, message: 'Отправлено в MQTT' })
-    } finally {
+    this.publishTask = this.doPublish(force).finally(() => {
       this.publishing = false
+    })
+    return this.publishTask
+  }
+
+  private publishMessage(topic: string, value: string): Promise<void> {
+    return new Promise((resolve) => {
+      if (!this.client) {
+        resolve()
+        return
+      }
+      this.client.publish(topic, value, { retain: true, qos: 1 }, () => resolve())
+    })
+  }
+
+  private async doPublish(force: boolean): Promise<void> {
+    const client = this.client
+    if (!client || !this.key) return
+    const payload = snapshot(this.getConversations(), { ui: { locale: this.config.locale } })
+    if (!payload.conversations.length) return
+    const hash = await hashText(JSON.stringify(payload))
+    if (!force && hash === this.lastHash) return
+    const encrypted = await encrypt(JSON.stringify(payload), this.key)
+    const chunks: string[] = []
+    for (let index = 0; index < encrypted.length; index += CHUNK_SIZE) {
+      chunks.push(encrypted.slice(index, index + CHUNK_SIZE))
     }
+    const writes: Promise<void>[] = []
+    for (let index = 0; index < chunks.length; index++) {
+      writes.push(this.publishMessage(`${this.topic}/chunk/${index}`, chunks[index]))
+    }
+    for (let index = chunks.length; index < this.lastChunks; index++) {
+      writes.push(this.publishMessage(`${this.topic}/chunk/${index}`, ''))
+    }
+    await Promise.all(writes)
+    await this.publishMessage(
+      `${this.topic}/meta`,
+      JSON.stringify({ updatedAt: payload.updatedAt, chunks: chunks.length })
+    )
+    this.lastChunks = chunks.length
+    this.lastHash = hash
+    this.onStatus({ connected: true, message: 'Отправлено в MQTT' })
   }
 
   private async onMessage(topic: string, payload: string): Promise<void> {
