@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUp,
   Check,
+  ChevronDown,
   ChevronLeft,
   Download,
   Link2,
@@ -9,10 +10,13 @@ import {
   MessageSquarePlus,
   Plug,
   RefreshCw,
+  Search,
   Settings,
+  SlidersHorizontal,
   Square,
   Trash2,
-  Wifi
+  Wifi,
+  X
 } from 'lucide-react'
 import {
   type ChatMessage,
@@ -20,11 +24,13 @@ import {
   type Conversation,
   type ConversationMeta,
   PRESETS,
+  companionAlive,
   createCompanionConversation,
   deleteCompanionConversation,
   getCompanionConversation,
   guessContextWindow,
   listCompanionConversations,
+  listProviderModels,
   loadConfig,
   loadLocalConversations,
   pairCompanion,
@@ -41,8 +47,15 @@ import {
   downloadAndInstall,
   isAndroid,
   isNewer,
+  openExternal,
   type UpdateInfo
 } from './updater'
+import {
+  beginQwenSignIn,
+  pollQwenSignIn,
+  refreshQwen,
+  type QwenDevice
+} from './oauth'
 import { renderMarkdown } from './markdown'
 
 type Screen = 'chat' | 'settings' | 'chats'
@@ -173,8 +186,33 @@ export default function App(): React.JSX.Element {
   const [updateBusy, setUpdateBusy] = useState(false)
   const [updateMessage, setUpdateMessage] = useState('')
   const [appVersion, setAppVersion] = useState('—')
+  const [serverOnline, setServerOnline] = useState(false)
+  const [modelSheet, setModelSheet] = useState(false)
+  const [qwenDevice, setQwenDevice] = useState<QwenDevice | null>(null)
+  const [qwenBusy, setQwenBusy] = useState(false)
+  const [qwenMessage, setQwenMessage] = useState('')
+  const qwenAbortRef = useRef<AbortController | null>(null)
+  const [modelQuery, setModelQuery] = useState('')
+  const [pickerPreset, setPickerPreset] = useState(config.presetId)
+  const [customModel, setCustomModel] = useState('')
+  const [remoteModels, setRemoteModels] = useState<Record<string, string[]>>({})
+  const [recentModels, setRecentModels] = useState<Array<{ presetId: string; model: string }>>(
+    () => {
+      try {
+        const raw = JSON.parse(localStorage.getItem('assistant.recentModels') ?? '[]')
+        return Array.isArray(raw)
+          ? raw.filter(
+              (item) => item && typeof item.presetId === 'string' && typeof item.model === 'string'
+            )
+          : []
+      } catch {
+        return []
+      }
+    }
+  )
   const mqttRef = useRef<MqttSync | null>(null)
   const localChatsRef = useRef<Conversation[]>([])
+  const modelFetchRef = useRef<Set<string>>(new Set())
   const [settingsSaved, setSettingsSaved] = useState(false)
   const endRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -192,6 +230,82 @@ export default function App(): React.JSX.Element {
     },
     []
   )
+
+  const openModelSheet = useCallback((): void => {
+    setPickerPreset(config.presetId)
+    setModelQuery('')
+    setCustomModel('')
+    setModelSheet(true)
+  }, [config.presetId])
+
+  const applyModel = useCallback(
+    (presetId: string, model: string): void => {
+      const target = presetById(presetId)
+      updateConfig({
+        presetId: target.id,
+        baseUrl: target.baseUrl,
+        model,
+        ...(target.id === 'qwen-oauth'
+          ? config.oauthRefreshToken
+            ? {}
+            : { apiKey: '', oauthExpiresAt: undefined }
+          : { oauthRefreshToken: undefined, oauthExpiresAt: undefined })
+      })
+      setRecentModels((previous) => {
+        const next = [{ presetId: target.id, model }, ...previous.filter(
+          (item) => !(item.presetId === target.id && item.model === model)
+        )].slice(0, 6)
+        localStorage.setItem('assistant.recentModels', JSON.stringify(next))
+        return next
+      })
+      setModelSheet(false)
+      setModelQuery('')
+      setCustomModel('')
+    },
+    [config, updateConfig]
+  )
+
+  const startQwenSignIn = useCallback(async (): Promise<void> => {
+    if (qwenBusy) return
+    setQwenBusy(true)
+    setQwenMessage('')
+    qwenAbortRef.current?.abort()
+    const controller = new AbortController()
+    qwenAbortRef.current = controller
+    try {
+      const device = await beginQwenSignIn()
+      setQwenDevice(device)
+      setQwenMessage(`Код ${device.userCode} — подтвердите вход в Qwen`)
+      await openExternal(device.verificationUri)
+      const tokens = await pollQwenSignIn(device, controller.signal)
+      const target = presetById('qwen-oauth')
+      updateConfig({
+        presetId: target.id,
+        baseUrl: target.baseUrl,
+        model: target.models[0] ?? 'qwen3-coder-plus',
+        apiKey: tokens.accessToken,
+        oauthRefreshToken: tokens.refreshToken,
+        oauthExpiresAt: tokens.expiresAt
+      })
+      setQwenDevice(null)
+      setQwenMessage('Qwen подключён')
+    } catch (issue) {
+      if (!(issue instanceof Error) || issue.name !== 'AbortError') {
+        setQwenMessage(issue instanceof Error ? issue.message : String(issue))
+      }
+    } finally {
+      setQwenBusy(false)
+    }
+  }, [qwenBusy, updateConfig])
+
+  const cancelQwenSignIn = useCallback((): void => {
+    qwenAbortRef.current?.abort()
+    setQwenBusy(false)
+    setQwenDevice(null)
+    setQwenMessage('Вход отменён')
+  }, [])
+
+  useEffect(() => () => qwenAbortRef.current?.abort(), [])
 
   const refreshCompanionChats = useCallback(
     async (target: Config = config) => {
@@ -245,12 +359,59 @@ export default function App(): React.JSX.Element {
   }, [config])
 
   useEffect(() => {
+    if (config.mode !== 'companion' || !config.token) {
+      setServerOnline(false)
+      return
+    }
+    let alive = true
+    const ping = async (): Promise<void> => {
+      const online = await companionAlive(config)
+      if (alive) setServerOnline(online)
+    }
+    void ping()
+    const timer = window.setInterval(() => void ping(), 20_000)
+    return () => {
+      alive = false
+      window.clearInterval(timer)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [config.mode, config.token, config.serverUrl])
+
+  const useCompanion = config.mode === 'companion' && serverOnline
+
+  useEffect(() => {
+    if (!modelSheet) return
+    if (modelFetchRef.current.has(pickerPreset)) return
+    const target = presetById(pickerPreset)
+    if (!target.baseUrl) return
+    modelFetchRef.current.add(pickerPreset)
+    let alive = true
+    void listProviderModels({
+      ...config,
+      presetId: target.id,
+      baseUrl: target.baseUrl
+    })
+      .then((list) => {
+        if (alive && list.length) {
+          setRemoteModels((previous) => ({ ...previous, [target.id]: list }))
+        }
+      })
+      .catch(() => {
+        // no live list — the built-in catalog is used
+      })
+    return () => {
+      alive = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modelSheet, pickerPreset])
+
+  useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'end' })
   }, [current?.messages, status])
 
   const messages = current?.messages ?? []
   const chats = useMemo(() => {
-    if (config.mode === 'companion') return companionChats
+    if (useCompanion) return companionChats
     return localChats
       .filter((chat) => chat.messages.length)
       .map(toMeta)
@@ -268,7 +429,7 @@ export default function App(): React.JSX.Element {
   const selectChat = async (id: string): Promise<void> => {
     setScreen('chat')
     setError('')
-    if (config.mode === 'companion') {
+    if (useCompanion) {
       try {
         const conversation = await getCompanionConversation(config, id)
         setCurrent({ ...conversation, messages: conversation.messages ?? [] })
@@ -286,7 +447,7 @@ export default function App(): React.JSX.Element {
     setStatus('')
     setContext(null)
     setScreen('chat')
-    if (config.mode === 'companion') {
+    if (useCompanion) {
       try {
         const meta = await createCompanionConversation(config)
         setCurrent({ ...meta, messages: [] })
@@ -301,7 +462,7 @@ export default function App(): React.JSX.Element {
 
   const removeChat = async (id: string): Promise<void> => {
     if (!window.confirm(`${t.delete}?`)) return
-    if (config.mode === 'companion') {
+    if (useCompanion) {
       try {
         await deleteCompanionConversation(config, id)
         setCompanionChats((previous) => previous.filter((chat) => chat.id !== id))
@@ -364,7 +525,7 @@ export default function App(): React.JSX.Element {
     }
 
     try {
-      if (config.mode === 'companion') {
+      if (useCompanion) {
         let conversation = withMessages
         const serverBacked = companionChats.some((chat) => chat.id === base.id)
         if (!serverBacked) {
@@ -434,8 +595,31 @@ export default function App(): React.JSX.Element {
       } else {
         let answer = ''
         setStatus(t.thinking)
+        let sendConfig = config
+        if (
+          config.presetId === 'qwen-oauth' &&
+          config.oauthRefreshToken &&
+          (config.oauthExpiresAt ?? 0) < Date.now() + 60_000
+        ) {
+          try {
+            const tokens = await refreshQwen(config.oauthRefreshToken)
+            sendConfig = {
+              ...config,
+              apiKey: tokens.accessToken,
+              oauthRefreshToken: tokens.refreshToken ?? config.oauthRefreshToken,
+              oauthExpiresAt: tokens.expiresAt
+            }
+            updateConfig({
+              apiKey: sendConfig.apiKey,
+              oauthRefreshToken: sendConfig.oauthRefreshToken,
+              oauthExpiresAt: sendConfig.oauthExpiresAt
+            })
+          } catch {
+            // keep the current token; the provider will explain the failure
+          }
+        }
         await sendStandaloneStream(
-          config,
+          sendConfig,
           [...base.messages, userMessage],
           (delta) => {
             answer += delta
@@ -467,7 +651,7 @@ export default function App(): React.JSX.Element {
       setSending(false)
       setStatus('')
       abortRef.current = null
-      if (config.mode === 'standalone') {
+      if (!useCompanion) {
         setCurrent((previous) => {
           if (previous) persistLocal(previous)
           return previous
@@ -478,7 +662,7 @@ export default function App(): React.JSX.Element {
 
   const stop = (): void => {
     abortRef.current?.abort()
-    if (config.mode === 'companion' && current?.id) {
+    if (useCompanion && current?.id) {
       void fetch(`${config.serverUrl.replace(/\/+$/, '')}/api/chat/abort`, {
         method: 'POST',
         headers: {
@@ -624,6 +808,29 @@ export default function App(): React.JSX.Element {
 
   const preset = presetById(config.presetId)
   const contextLimit = guessContextWindow(config.model)
+  const picker = presetById(pickerPreset)
+  const modelFilter = modelQuery.trim().toLowerCase()
+  const visibleModels = modelFilter
+    ? PRESETS.flatMap((item) =>
+        [...new Set([...(remoteModels[item.id] ?? []), ...item.models])]
+          .filter(
+            (model) =>
+              model.toLowerCase().includes(modelFilter) ||
+              item.name.toLowerCase().includes(modelFilter)
+          )
+          .map((model) => ({ presetId: item.id, model, provider: item.name }))
+      )
+    : [...new Set([...(remoteModels[pickerPreset] ?? []), ...picker.models])].map((model) => ({
+        presetId: pickerPreset,
+        model,
+        provider: picker.name
+      }))
+  const pickerRecent = recentModels.filter(
+    (item) =>
+      !modelFilter ||
+      item.model.toLowerCase().includes(modelFilter) ||
+      presetById(item.presetId).name.toLowerCase().includes(modelFilter)
+  )
 
   return (
     <div className="app">
@@ -633,12 +840,15 @@ export default function App(): React.JSX.Element {
           <div>
             <div className="brand-name">Assistant</div>
             <div className="brand-sub">
-              {config.mode === 'companion' ? (
+              {useCompanion ? (
                 <>
                   <Wifi size={11} /> {t.companion}
                 </>
               ) : (
-                config.model
+                <button type="button" className="model-trigger" onClick={openModelSheet}>
+                  <span>{config.model}</span>
+                  <ChevronDown size={13} />
+                </button>
               )}
             </div>
           </div>
@@ -688,7 +898,7 @@ export default function App(): React.JSX.Element {
                 <div className="empty-logo">A</div>
                 <h1>{t.emptyTitle}</h1>
                 <p>{t.emptyHint}</p>
-                {config.mode === 'standalone' ? (
+                {!useCompanion ? (
                   <div className="empty-card">
                     <div>
                       <span>{t.model}</span>
@@ -711,6 +921,10 @@ export default function App(): React.JSX.Element {
                     </div>
                   </div>
                 )}
+                <button type="button" className="ghost model-switch" onClick={openModelSheet}>
+                  <SlidersHorizontal size={14} />
+                  {config.locale === 'en' ? 'Switch model' : 'Сменить модель'}
+                </button>
               </div>
             ) : (
               messages.map((message) => (
@@ -908,8 +1122,7 @@ export default function App(): React.JSX.Element {
               ) : null}
             </div>
 
-            {config.mode === 'standalone' ? (
-              <>
+            <>
                 <div className="field">
                   <label>{t.provider}</label>
                   <select
@@ -919,7 +1132,12 @@ export default function App(): React.JSX.Element {
                       updateConfig({
                         presetId: next.id,
                         baseUrl: next.baseUrl,
-                        model: next.models[0] ?? config.model
+                        model: next.models[0] ?? config.model,
+                        ...(next.id === 'qwen-oauth'
+                          ? config.oauthRefreshToken
+                            ? {}
+                            : { apiKey: '', oauthExpiresAt: undefined }
+                          : { oauthRefreshToken: undefined, oauthExpiresAt: undefined })
                       })
                     }}
                   >
@@ -948,9 +1166,11 @@ export default function App(): React.JSX.Element {
                     onChange={(event) => updateConfig({ model: event.target.value })}
                   />
                   <datalist id="models">
-                    {preset.models.map((model) => (
-                      <option key={model} value={model} />
-                    ))}
+                    {[...new Set([...(remoteModels[config.presetId] ?? []), ...preset.models])].map(
+                      (model) => (
+                        <option key={model} value={model} />
+                      )
+                    )}
                   </datalist>
                   <span className="hint">
                     {Math.round(guessContextWindow(config.model) / 1000)}k {t.context}
@@ -967,9 +1187,71 @@ export default function App(): React.JSX.Element {
                   />
                   <span className="hint">{t.standaloneHint}</span>
                 </div>
-              </>
-            ) : (
-              <>
+                {preset.id === 'qwen-oauth' ? (
+                  <div className="qwen-signin">
+                    {config.apiKey ? (
+                      <div className="connected-card">
+                        <Check size={18} />
+                        <div>
+                          <strong>Qwen подключён</strong>
+                          <span>{config.model}</span>
+                        </div>
+                        <button
+                          type="button"
+                          className="ghost"
+                          onClick={() =>
+                            updateConfig({
+                              apiKey: '',
+                              oauthRefreshToken: undefined,
+                              oauthExpiresAt: undefined
+                            })
+                          }
+                        >
+                          Выйти
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="primary"
+                          disabled={qwenBusy}
+                          onClick={() => void startQwenSignIn()}
+                        >
+                          {qwenBusy ? (
+                            <Loader2 size={17} className="spin" />
+                          ) : (
+                            <Link2 size={17} />
+                          )}
+                          Войти через Qwen
+                        </button>
+                        {qwenDevice ? (
+                          <div className="qwen-code">
+                            <strong>{qwenDevice.userCode}</strong>
+                            <span>Введите код на chat.qwen.ai</span>
+                            <div className="qwen-code-actions">
+                              <button
+                                type="button"
+                                className="ghost"
+                                onClick={() => void openExternal(qwenDevice.verificationUri)}
+                              >
+                                Открыть
+                              </button>
+                              <button type="button" className="ghost" onClick={cancelQwenSignIn}>
+                                Отмена
+                              </button>
+                            </div>
+                          </div>
+                        ) : null}
+                        {qwenMessage ? <span className="hint">{qwenMessage}</span> : null}
+                        <span className="hint">
+                          Вход по коду устройства, без API-ключа — как на компьютере.
+                        </span>
+                      </>
+                    )}
+                  </div>
+                ) : null}
+                <div className="settings-divider" />
                 {config.token ? (
                   <div className="connected-card">
                     <Wifi size={20} />
@@ -1016,8 +1298,7 @@ export default function App(): React.JSX.Element {
                     </button>
                   </>
                 ) : null}
-              </>
-            )}
+            </>
           </div>
         </section>
       ) : null}
@@ -1070,6 +1351,128 @@ export default function App(): React.JSX.Element {
           <button type="button" onClick={() => setScreen('settings')}>
             {t.connect}
           </button>
+        </div>
+      ) : null}
+
+      {modelSheet ? (
+        <div className="sheet-backdrop" role="presentation" onClick={() => setModelSheet(false)}>
+          <div
+            className="model-sheet"
+            role="dialog"
+            aria-modal="true"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="sheet-grip" />
+            <div className="sheet-head">
+              <strong>{config.locale === 'en' ? 'Model' : 'Модель'}</strong>
+              <span className="sheet-current">
+                {config.model} · {Math.round(contextLimit / 1000)}k
+              </span>
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => setModelSheet(false)}
+              >
+                <X size={20} />
+              </button>
+            </div>
+            <div className="sheet-search">
+              <Search size={16} />
+              <input
+                value={modelQuery}
+                onChange={(event) => setModelQuery(event.target.value)}
+                placeholder={
+                  config.locale === 'en' ? 'Search models…' : 'Поиск модели…'
+                }
+              />
+            </div>
+            <div className="provider-chips">
+              {PRESETS.filter((item) => item.id !== 'custom').map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`chip ${pickerPreset === item.id ? 'active' : ''}`}
+                  onClick={() => setPickerPreset(item.id)}
+                >
+                  {item.name}
+                </button>
+              ))}
+            </div>
+            <div className="model-scroll">
+              {!modelFilter && pickerRecent.length ? (
+                <>
+                  <div className="sheet-label">
+                    {config.locale === 'en' ? 'Recent' : 'Недавние'}
+                  </div>
+                  {pickerRecent.map((item) => (
+                    <button
+                      key={`${item.presetId}:${item.model}`}
+                      type="button"
+                      className="model-row"
+                      onClick={() => applyModel(item.presetId, item.model)}
+                    >
+                      <span className="model-name">{item.model}</span>
+                      <span className="model-meta">
+                        {presetById(item.presetId).name} ·{' '}
+                        {Math.round(guessContextWindow(item.model) / 1000)}k
+                      </span>
+                    </button>
+                  ))}
+                </>
+              ) : null}
+              <div className="sheet-label">
+                {modelFilter
+                  ? config.locale === 'en'
+                    ? 'Search results'
+                    : 'Результаты поиска'
+                  : picker.name}
+              </div>
+              {visibleModels.map((item) => (
+                <button
+                  key={`${item.presetId}:${item.model}`}
+                  type="button"
+                  className={`model-row ${
+                    config.presetId === item.presetId && config.model === item.model
+                      ? 'active'
+                      : ''
+                  }`}
+                  onClick={() => applyModel(item.presetId, item.model)}
+                >
+                  <span className="model-name">{item.model}</span>
+                  <span className="model-meta">
+                    {item.provider} · {Math.round(guessContextWindow(item.model) / 1000)}k
+                  </span>
+                  {config.presetId === item.presetId && config.model === item.model ? (
+                    <Check size={16} />
+                  ) : null}
+                </button>
+              ))}
+              {!visibleModels.length ? (
+                <div className="sheet-empty">
+                  {config.locale === 'en'
+                    ? 'No models in the catalog. Type one below.'
+                    : 'В каталоге нет моделей. Впишите свою ниже.'}
+                </div>
+              ) : null}
+              <div className="custom-model">
+                <input
+                  value={customModel}
+                  onChange={(event) => setCustomModel(event.target.value)}
+                  placeholder={
+                    config.locale === 'en' ? 'Custom model id' : 'Своя модель'
+                  }
+                />
+                <button
+                  type="button"
+                  className="primary compact"
+                  disabled={!customModel.trim()}
+                  onClick={() => applyModel(pickerPreset, customModel.trim())}
+                >
+                  {config.locale === 'en' ? 'Use' : 'Выбрать'}
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       ) : null}
     </div>

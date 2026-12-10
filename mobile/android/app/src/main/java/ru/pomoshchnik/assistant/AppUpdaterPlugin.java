@@ -124,6 +124,23 @@ public class AppUpdaterPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void openUrl(PluginCall call) {
+        String url = call.getString("url");
+        if (url == null || url.isEmpty()) {
+            call.reject("URL is missing");
+            return;
+        }
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            call.resolve();
+        } catch (Exception error) {
+            call.reject(error.getMessage() == null ? "Cannot open URL" : error.getMessage());
+        }
+    }
+
+    @PluginMethod
     public void current(PluginCall call) {
         int code = 0;
         try {

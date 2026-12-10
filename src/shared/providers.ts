@@ -126,6 +126,28 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     requiresKey: true
   },
   {
+    id: 'openrouter-oauth',
+    name: 'OpenRouter (вход без ключа)',
+    nameEn: 'OpenRouter (sign-in, no key)',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    models: [
+      'openai/gpt-5.6',
+      'anthropic/claude-sonnet-4.5',
+      'google/gemini-2.5-flash',
+      'deepseek/deepseek-chat-v3.1',
+      'qwen/qwen3-coder',
+      'x-ai/grok-4'
+    ],
+    keyUrl: 'https://openrouter.ai/keys',
+    hint: 'Вход через аккаунт OpenRouter — ключ создаётся автоматически.',
+    hintEn: 'Sign in with your OpenRouter account — the key is created automatically.',
+    requiresKey: false,
+    oauth: 'openrouter',
+    oauthNote: 'Откроется браузер. После входа вернитесь в Assistant.',
+    oauthNoteEn: 'A browser window opens. Return to Assistant after signing in.',
+    protocol: 'openai'
+  },
+  {
     id: 'gemini',
     name: 'Google Gemini',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/',

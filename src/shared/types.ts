@@ -66,6 +66,7 @@ export type ProviderPresetId =
   | 'openai'
   | 'openai-chatgpt'
   | 'openrouter'
+  | 'openrouter-oauth'
   | 'deepseek'
   | 'gemini'
   | 'anthropic'
@@ -90,7 +91,7 @@ export type ProviderPresetId =
   | 'lmstudio'
   | 'custom'
 
-export type OAuthProviderId = 'chatgpt' | 'anthropic' | 'qwen'
+export type OAuthProviderId = 'chatgpt' | 'anthropic' | 'qwen' | 'openrouter'
 
 export interface OAuthTokens {
   accessToken: string

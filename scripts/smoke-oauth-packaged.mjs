@@ -123,6 +123,15 @@ try {
   }
   console.log('Anthropic OAuth UI OK')
 
+  await select.selectOption('openrouter-oauth')
+  await page.waitForTimeout(900)
+  const openrouter = await page.locator('.oauth-signin').innerText()
+  if (!openrouter.toLowerCase().includes('openrouter')) {
+    throw new Error(`OpenRouter sign-in missing: ${openrouter}`)
+  }
+  await page.screenshot({ path: path.join(screenshots, 'openrouter.png') })
+  console.log('OpenRouter OAuth UI OK')
+
   await select.selectOption('openai')
   await page.waitForTimeout(900)
   if (!(await page.locator('.settings-modal input[type="password"]').count())) {

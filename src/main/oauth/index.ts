@@ -1,10 +1,17 @@
 import { shell } from 'electron'
-import { getSettings, switchProvider, updateActiveProviderOAuth } from '../settings'
+import {
+  getSettings,
+  saveSettings,
+  switchProvider,
+  updateActiveProviderOAuth
+} from '../settings'
 import { getProviderPreset } from '../../shared/providers'
 import { beginAnthropicOAuth, completeAnthropicOAuth, refreshAnthropicOAuth } from './anthropic'
 import { beginChatGptOAuth, cancelChatGptOAuth, refreshChatGptOAuth } from './chatgpt'
 import { beginQwenOAuth, cancelQwenPolling, refreshQwenOAuth, startQwenPolling } from './qwen'
+import { beginOpenRouterOAuth } from './openrouter'
 import type {
+  OAuthProviderId,
   OAuthStartResult,
   OAuthStatus,
   OAuthTokens,
@@ -61,6 +68,27 @@ export async function startOAuth(presetId: ProviderPresetId): Promise<OAuthStart
         url: info.url,
         state: info.state
       }
+    }
+
+    if (preset.oauth === 'openrouter') {
+      emit({ provider: 'openrouter', state: 'pending' })
+      const { key } = await beginOpenRouterOAuth()
+      const current = getSettings()
+      const provider: ProviderSettings = {
+        ...current.provider,
+        authMethod: 'apiKey',
+        apiKey: key,
+        oauth: undefined
+      }
+      saveSettings({
+        provider,
+        providerProfiles: {
+          ...current.providerProfiles,
+          [provider.presetId]: provider
+        }
+      })
+      emit({ provider: 'openrouter', state: 'done' })
+      return { ok: true, mode: 'browser', provider }
     }
 
     if (preset.oauth === 'qwen') {
@@ -130,7 +158,7 @@ export async function completeOAuth(
   }
 }
 
-export function cancelOAuth(provider: 'chatgpt' | 'anthropic' | 'qwen'): void {
+export function cancelOAuth(provider: OAuthProviderId): void {
   if (provider === 'chatgpt') cancelChatGptOAuth()
   if (provider === 'qwen') cancelQwenPolling()
   if (provider === 'anthropic') anthropicPending = null

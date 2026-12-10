@@ -42,6 +42,8 @@ export interface Config {
   mqttUrl: string
   mqttCode: string
   mqttDeviceId: string
+  oauthRefreshToken?: string
+  oauthExpiresAt?: number
 }
 
 export interface Preset {
@@ -57,7 +59,15 @@ export const PRESETS: Preset[] = [
     id: 'openai',
     name: 'OpenAI',
     baseUrl: 'https://api.openai.com/v1',
-    models: ['gpt-5.6', 'gpt-5.6-mini', 'gpt-4.1', 'gpt-4.1-mini', 'gpt-4o-mini']
+    models: [
+      'gpt-5.6',
+      'gpt-5.6-mini',
+      'gpt-5.2',
+      'gpt-4.1',
+      'gpt-4.1-mini',
+      'gpt-4o-mini',
+      'o4-mini'
+    ]
   },
   {
     id: 'openrouter',
@@ -67,7 +77,9 @@ export const PRESETS: Preset[] = [
       'openai/gpt-5.6',
       'anthropic/claude-sonnet-4.5',
       'google/gemini-2.5-flash',
-      'deepseek/deepseek-chat-v3.1'
+      'deepseek/deepseek-chat-v3.1',
+      'qwen/qwen3-coder',
+      'x-ai/grok-4'
     ]
   },
   {
@@ -80,7 +92,12 @@ export const PRESETS: Preset[] = [
     id: 'gemini',
     name: 'Google Gemini',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/',
-    models: ['gemini-3-pro-preview', 'gemini-2.5-pro', 'gemini-2.5-flash']
+    models: [
+      'gemini-3-pro-preview',
+      'gemini-2.5-pro',
+      'gemini-2.5-flash',
+      'gemini-2.5-flash-lite'
+    ]
   },
   {
     id: 'anthropic',
@@ -93,25 +110,150 @@ export const PRESETS: Preset[] = [
     id: 'groq',
     name: 'Groq',
     baseUrl: 'https://api.groq.com/openai/v1',
-    models: ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b']
+    models: [
+      'llama-3.3-70b-versatile',
+      'openai/gpt-oss-120b',
+      'qwen/qwen3-32b',
+      'moonshotai/kimi-k2-instruct'
+    ]
   },
   {
     id: 'mistral',
     name: 'Mistral',
     baseUrl: 'https://api.mistral.ai/v1',
-    models: ['mistral-large-latest', 'mistral-medium-latest', 'codestral-latest']
+    models: [
+      'mistral-large-latest',
+      'mistral-medium-latest',
+      'codestral-latest',
+      'ministral-8b-latest'
+    ]
   },
   {
     id: 'xai',
     name: 'xAI Grok',
     baseUrl: 'https://api.x.ai/v1',
-    models: ['grok-4', 'grok-4-fast', 'grok-3']
+    models: ['grok-4', 'grok-4-fast', 'grok-3', 'grok-code-fast-1']
   },
   {
     id: 'qwen',
     name: 'Qwen / DashScope',
     baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
-    models: ['qwen3-max', 'qwen3-coder-plus', 'qwen3.5-plus']
+    models: ['qwen3-max', 'qwen3-coder-plus', 'qwen3.5-plus', 'qwen-plus', 'qwen-turbo']
+  },
+  {
+    id: 'qwen-oauth',
+    name: 'Qwen (sign-in)',
+    baseUrl: 'https://portal.qwen.ai/v1',
+    models: ['qwen3-coder-plus', 'qwen3.5-plus', 'qwen3-max', 'qwen3-coder-flash']
+  },
+  {
+    id: 'together',
+    name: 'Together AI',
+    baseUrl: 'https://api.together.xyz/v1',
+    models: [
+      'meta-llama/Llama-3.3-70B-Instruct-Turbo',
+      'Qwen/Qwen3-235B-A22B-Instruct-2507',
+      'deepseek-ai/DeepSeek-V3',
+      'moonshotai/Kimi-K2-Instruct'
+    ]
+  },
+  {
+    id: 'fireworks',
+    name: 'Fireworks AI',
+    baseUrl: 'https://api.fireworks.ai/inference/v1',
+    models: [
+      'accounts/fireworks/models/llama-v3p3-70b-instruct',
+      'accounts/fireworks/models/deepseek-v3',
+      'accounts/fireworks/models/qwen3-235b-a22b'
+    ]
+  },
+  {
+    id: 'cerebras',
+    name: 'Cerebras',
+    baseUrl: 'https://api.cerebras.ai/v1',
+    models: ['llama-3.3-70b', 'qwen-3-32b', 'gpt-oss-120b']
+  },
+  {
+    id: 'perplexity',
+    name: 'Perplexity',
+    baseUrl: 'https://api.perplexity.ai',
+    models: ['sonar', 'sonar-pro', 'sonar-reasoning', 'sonar-reasoning-pro']
+  },
+  {
+    id: 'cohere',
+    name: 'Cohere',
+    baseUrl: 'https://api.cohere.ai/compatibility/v1',
+    models: ['command-a-03-2025', 'command-r-plus', 'command-r']
+  },
+  {
+    id: 'moonshot',
+    name: 'Moonshot / Kimi',
+    baseUrl: 'https://api.moonshot.ai/v1',
+    models: ['kimi-k2-0905-preview', 'kimi-k2-turbo-preview', 'moonshot-v1-128k']
+  },
+  {
+    id: 'zai',
+    name: 'Z.ai / GLM',
+    baseUrl: 'https://api.z.ai/api/paas/v4',
+    models: ['glm-4.6', 'glm-4.5', 'glm-4.5-air']
+  },
+  {
+    id: 'minimax',
+    name: 'MiniMax',
+    baseUrl: 'https://api.minimax.io/v1',
+    models: ['MiniMax-M2', 'MiniMax-Text-01', 'abab6.5s-chat']
+  },
+  {
+    id: 'nebius',
+    name: 'Nebius AI Studio',
+    baseUrl: 'https://api.studio.nebius.com/v1',
+    models: [
+      'meta-llama/Llama-3.3-70B-Instruct',
+      'Qwen/Qwen3-235B-A22B',
+      'deepseek-ai/DeepSeek-V3'
+    ]
+  },
+  {
+    id: 'deepinfra',
+    name: 'DeepInfra',
+    baseUrl: 'https://api.deepinfra.com/v1/openai',
+    models: [
+      'meta-llama/Llama-3.3-70B-Instruct',
+      'deepseek-ai/DeepSeek-V3',
+      'Qwen/Qwen3-235B-A22B-Instruct-2507'
+    ]
+  },
+  {
+    id: 'novita',
+    name: 'Novita AI',
+    baseUrl: 'https://api.novita.ai/v3/openai',
+    models: [
+      'deepseek/deepseek-v3',
+      'qwen/qwen3-235b-a22b',
+      'meta-llama/llama-3.3-70b-instruct'
+    ]
+  },
+  {
+    id: 'hyperbolic',
+    name: 'Hyperbolic',
+    baseUrl: 'https://api.hyperbolic.xyz/v1',
+    models: [
+      'meta-llama/Llama-3.3-70B-Instruct',
+      'Qwen/Qwen3-235B-A22B',
+      'deepseek-ai/DeepSeek-V3'
+    ]
+  },
+  {
+    id: 'ollama',
+    name: 'Ollama (local)',
+    baseUrl: 'http://127.0.0.1:11434/v1',
+    models: ['qwen2.5:7b', 'llama3.1:8b', 'gemma3:4b']
+  },
+  {
+    id: 'lmstudio',
+    name: 'LM Studio (local)',
+    baseUrl: 'http://127.0.0.1:1234/v1',
+    models: ['local-model']
   },
   {
     id: 'custom',
@@ -127,6 +269,32 @@ export function presetById(id: string): Preset {
 
 export function normalizeUrl(url: string): string {
   return url.trim().replace(/\/+$/, '')
+}
+
+/** Reads the provider's live model list. Errors are treated as "no list". */
+export async function listProviderModels(config: Config): Promise<string[]> {
+  const preset = presetById(config.presetId)
+  const base = normalizeUrl(config.baseUrl || preset.baseUrl)
+  if (!base) return []
+  const anthropic = preset.protocol === 'anthropic'
+  if (!config.apiKey.trim() && !anthropic) return []
+  const response = await requestJson(`${base}/models`, {
+    headers: anthropic
+      ? { 'x-api-key': config.apiKey, 'anthropic-version': '2023-06-01' }
+      : { Authorization: `Bearer ${config.apiKey}` }
+  })
+  if (!response.ok) return []
+  const data = response.data as any
+  const rows = Array.isArray(data?.data)
+    ? data.data
+    : Array.isArray(data?.models)
+      ? data.models
+      : []
+  return rows
+    .map((row: any) =>
+      (typeof row === 'string' ? row : String(row?.id ?? row?.name ?? '')).trim()
+    )
+    .filter((id: string) => Boolean(id))
 }
 
 export function guessContextWindow(model: string): number {
@@ -194,6 +362,41 @@ async function requestJson(
     method,
     headers,
     body: options.body === undefined ? undefined : JSON.stringify(options.body)
+  })
+  const text = await response.text()
+  let data: any = text
+  try {
+    data = text ? JSON.parse(text) : null
+  } catch {
+    // keep text
+  }
+  return { ok: response.ok, status: response.status, data }
+}
+
+export async function requestForm(
+  url: string,
+  body: Record<string, string>
+): Promise<{ ok: boolean; status: number; data: any }> {
+  const payload = new URLSearchParams(body).toString()
+  if (Capacitor.isNativePlatform()) {
+    const response = await CapacitorHttp.request({
+      url,
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      data: payload,
+      connectTimeout: 30_000,
+      readTimeout: 60_000
+    })
+    return {
+      ok: response.status >= 200 && response.status < 300,
+      status: response.status,
+      data: response.data
+    }
+  }
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: payload
   })
   const text = await response.text()
   let data: any = text
@@ -464,6 +667,20 @@ export async function pairCompanion(
   }
 }
 
+export async function companionAlive(config: Config): Promise<boolean> {
+  const base = normalizeUrl(config.serverUrl)
+  if (!base) return false
+  try {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 2500)
+    const response = await fetch(`${base}/api/health`, { signal: controller.signal })
+    clearTimeout(timer)
+    return response.ok
+  } catch {
+    return false
+  }
+}
+
 function authorized(config: Config): Record<string, string> {
   return {
     Authorization: `Bearer ${config.token}`,
@@ -594,7 +811,10 @@ export function loadConfig(fallbackLocale: 'ru' | 'en'): Config {
           ? raw.mqttUrl
           : 'wss://broker.hivemq.com:8884/mqtt',
       mqttCode: typeof raw?.mqttCode === 'string' ? raw.mqttCode : '',
-      mqttDeviceId: typeof raw?.mqttDeviceId === 'string' ? raw.mqttDeviceId : ''
+      mqttDeviceId: typeof raw?.mqttDeviceId === 'string' ? raw.mqttDeviceId : '',
+      oauthRefreshToken:
+        typeof raw?.oauthRefreshToken === 'string' ? raw.oauthRefreshToken : undefined,
+      oauthExpiresAt: typeof raw?.oauthExpiresAt === 'number' ? raw.oauthExpiresAt : undefined
     }
   } catch {
     return {
