@@ -565,16 +565,21 @@ export default function App(): React.JSX.Element {
 
   useEffect(() => {
     void currentVersion().then(setAppVersion)
-    const timer = window.setTimeout(() => void checkUpdates(true), 5000)
+    const timers = [5000, 20_000, 60_000].map((delay) =>
+      window.setTimeout(() => void checkUpdates(true), delay)
+    )
     const interval = window.setInterval(() => void checkUpdates(true), 6 * 60 * 60 * 1000)
     const onVisible = (): void => {
       if (document.visibilityState === 'visible') void checkUpdates(true)
     }
+    const onFocus = (): void => void checkUpdates(true)
     document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('focus', onFocus)
     return () => {
-      window.clearTimeout(timer)
+      for (const timer of timers) window.clearTimeout(timer)
       window.clearInterval(interval)
       document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('focus', onFocus)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -656,7 +661,7 @@ export default function App(): React.JSX.Element {
             <span>
               {updateProgress !== null
                 ? `Скачивание… ${updateProgress}%`
-                : 'Скачайте и установите новую версию.'}
+                : updateMessage || 'Скачайте и установите новую версию.'}
             </span>
             {updateProgress !== null ? (
               <div className="update-progress">

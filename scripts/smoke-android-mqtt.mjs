@@ -59,7 +59,6 @@ try {
   adb('forward', 'tcp:9246', `localabstract:webview_devtools_remote_${m[1]}`)
   browser = await chromium.connectOverCDP('http://127.0.0.1:9246')
   const page = browser.contexts().flatMap(c => c.pages())[0]
-  page.on('console', (msg) => console.log('[console]', msg.type(), msg.text()))
   page.on('pageerror', (error) => console.log('[pageerror]', error.message))
   const config = {
     mode: 'standalone', presetId: 'custom', baseUrl: 'http://10.0.2.2:9/v1', apiKey: 'x', model: 'mock-model',
@@ -80,6 +79,40 @@ try {
   }
   console.log('chats', chats.map((c) => c.title))
   if (!chats.some((c) => c.title.includes('MQTT test chat'))) throw new Error('not received')
+
+  const before = Date.now()
+  const subscriber = mqtt.connect(mqttUrl, { clientId: `android-sub-${Date.now()}`, clean: true })
+  await new Promise((resolve, reject) => {
+    subscriber.on('connect', resolve)
+    subscriber.on('error', reject)
+  })
+  subscriber.subscribe(`assistant/v1/${account}/meta`, { qos: 1 })
+  const received = new Promise((resolve) => {
+    subscriber.on('message', (topic, payload) => {
+      if (topic !== `assistant/v1/${account}/meta`) return
+      try {
+        const meta = JSON.parse(payload.toString())
+        // Retained meta from before this run can arrive first — wait for the fresh one.
+        if (meta.updatedAt >= before) resolve(meta.updatedAt)
+      } catch {
+        // ignore malformed meta
+      }
+    })
+  })
+  await page.evaluate(() => {
+    const buttons = [...document.querySelectorAll('.topbar-actions button')]
+    buttons[buttons.length - 1]?.click()
+  })
+  await wait(800)
+  await page.evaluate(() => {
+    const button = [...document.querySelectorAll('button')].find(
+      (node) => node.textContent?.trim() === 'Отправить'
+    )
+    button?.click()
+  })
+  const updatedAt = await Promise.race([received, wait(25_000).then(() => 0)])
+  subscriber.end(true)
+  if (!updatedAt || updatedAt < before) throw new Error('publish from Android was not received')
   console.log('ANDROID MQTT OK')
 } catch (e) {
   console.error('FAIL', e)

@@ -30,9 +30,89 @@ import okhttp3.Response;
 
 @CapacitorPlugin(name = "AppUpdater")
 public class AppUpdaterPlugin extends Plugin {
+    private static final String REPO = "tim05062012/pomoshchnik";
+    private static final String RELEASES_LATEST = "https://github.com/" + REPO + "/releases/latest";
     private static final String RELEASES_API =
-            "https://api.github.com/repos/tim05062012/pomoshchnik/releases/latest";
+            "https://api.github.com/repos/" + REPO + "/releases/latest";
     private final OkHttpClient client = new OkHttpClient();
+
+    private static final class UpdateAsset {
+        final String version;
+        final String url;
+        final long size;
+        final String notes;
+
+        UpdateAsset(String version, String url, long size, String notes) {
+            this.version = version;
+            this.url = url;
+            this.size = size;
+            this.notes = notes;
+        }
+    }
+
+    private Request.Builder githubRequest(String url) {
+        return new Request.Builder()
+                .url(url)
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "Assistant-Android");
+    }
+
+    /**
+     * GitHub redirects /releases/latest to /releases/tag/vX. This avoids the 60/hour
+     * unauthenticated API limit that breaks update checks on shared IPs.
+     */
+    private UpdateAsset resolveByRedirect() throws Exception {
+        Response response = client.newCall(githubRequest(RELEASES_LATEST).build()).execute();
+        try {
+            String finalUrl = response.request().url().toString();
+            int index = finalUrl.indexOf("/releases/tag/");
+            if (index < 0) return null;
+            String version = finalUrl.substring(index + "/releases/tag/".length());
+            if (version.startsWith("v")) version = version.substring(1);
+            if (version.isEmpty()) return null;
+            String assetUrl = "https://github.com/" + REPO + "/releases/download/v" + version
+                    + "/Assistant-Android-" + version + ".apk";
+            long size = 0;
+            Response head = client.newCall(githubRequest(assetUrl).head().build()).execute();
+            try {
+                if (head.code() == 404) return null;
+                if (head.isSuccessful() && head.body() != null && head.body().contentLength() > 0) {
+                    size = head.body().contentLength();
+                }
+            } finally {
+                head.close();
+            }
+            return new UpdateAsset(version, assetUrl, size, "");
+        } finally {
+            response.close();
+        }
+    }
+
+    private UpdateAsset resolveByApi() throws Exception {
+        Response response = client.newCall(githubRequest(RELEASES_API).build()).execute();
+        try {
+            if (!response.isSuccessful() || response.body() == null) return null;
+            JSONObject release = new JSONObject(response.body().string());
+            String version = release.optString("tag_name", "");
+            if (version.startsWith("v")) version = version.substring(1);
+            JSONArray assets = release.optJSONArray("assets");
+            if (version.isEmpty() || assets == null) return null;
+            for (int index = 0; index < assets.length(); index++) {
+                JSONObject asset = assets.getJSONObject(index);
+                String name = asset.optString("name", "");
+                if (name.startsWith("Assistant-Android-") && name.endsWith(".apk")) {
+                    return new UpdateAsset(
+                            version,
+                            asset.optString("browser_download_url", null),
+                            asset.optLong("size", 0),
+                            release.optString("body", ""));
+                }
+            }
+            return null;
+        } finally {
+            response.close();
+        }
+    }
 
     private String versionName() {
         try {
@@ -60,43 +140,31 @@ public class AppUpdaterPlugin extends Plugin {
     @PluginMethod
     public void check(PluginCall call) {
         new Thread(() -> {
+            UpdateAsset asset = null;
+            String lastError = null;
             try {
-                Request request = new Request.Builder()
-                        .url(RELEASES_API)
-                        .header("Accept", "application/vnd.github+json")
-                        .header("User-Agent", "Assistant-Android")
-                        .build();
-                Response response = client.newCall(request).execute();
-                if (!response.isSuccessful() || response.body() == null) {
-                    call.reject("GitHub API HTTP " + response.code());
-                    return;
-                }
-                JSONObject release = new JSONObject(response.body().string());
-                String tag = release.optString("tag_name", "").replaceFirst("^v", "");
-                JSONArray assets = release.optJSONArray("assets");
-                String url = null;
-                long size = 0;
-                if (assets != null) {
-                    for (int index = 0; index < assets.length(); index++) {
-                        JSONObject asset = assets.getJSONObject(index);
-                        String name = asset.optString("name", "");
-                        if (name.startsWith("Assistant-Android-") && name.endsWith(".apk")) {
-                            url = asset.optString("browser_download_url", null);
-                            size = asset.optLong("size", 0);
-                            break;
-                        }
-                    }
-                }
-                call.resolve(new JSObject()
-                        .put("supported", true)
-                        .put("currentVersion", versionName())
-                        .put("latestVersion", tag)
-                        .put("url", url)
-                        .put("size", size)
-                        .put("notes", release.optString("body", "")));
+                asset = resolveByRedirect();
             } catch (Exception error) {
-                call.reject(error.getMessage() == null ? "Update check failed" : error.getMessage());
+                lastError = error.getMessage();
             }
+            if (asset == null) {
+                try {
+                    asset = resolveByApi();
+                } catch (Exception error) {
+                    lastError = error.getMessage();
+                }
+            }
+            if (asset == null) {
+                call.reject(lastError == null ? "Не удалось проверить обновления" : lastError);
+                return;
+            }
+            call.resolve(new JSObject()
+                    .put("supported", true)
+                    .put("currentVersion", versionName())
+                    .put("latestVersion", asset.version)
+                    .put("url", asset.url)
+                    .put("size", asset.size)
+                    .put("notes", asset.notes));
         }).start();
     }
 
