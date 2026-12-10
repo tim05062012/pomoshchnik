@@ -160,6 +160,7 @@ export function SettingsModal({
   const runSync = async (): Promise<void> => {
     setSyncBusy(true)
     try {
+      await window.api.saveSettings({ sync })
       const status = await window.api.syncNow()
       setSyncStatus(status)
       await refreshSync()
@@ -175,6 +176,7 @@ export function SettingsModal({
   const registerSync = async (): Promise<void> => {
     setSyncBusy(true)
     try {
+      await window.api.saveSettings({ sync })
       const status = await window.api.registerSyncAccount()
       setSyncStatus(status)
       await refreshSync()
@@ -190,6 +192,7 @@ export function SettingsModal({
   const loginSync = async (): Promise<void> => {
     setSyncBusy(true)
     try {
+      await window.api.saveSettings({ sync })
       const status = await window.api.loginSyncAccount()
       setSyncStatus(status)
       await refreshSync()
