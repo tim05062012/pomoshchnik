@@ -1,1 +1,6 @@
 data/
+cloudflared.exe
+server.log
+server.err.log
+tunnel.log
+tunnel.err.log
