@@ -35,6 +35,12 @@ import {
   registerCloudAccount,
   syncNow
 } from './sync'
+import {
+  getMqttStatus,
+  startMqttSync,
+  stopMqttSync,
+  syncMqttNow
+} from './mqtt-sync'
 import { mcpManager, testMcpServer } from './mcp'
 import { pluginManager } from './plugins/manager'
 import { getModelInfo, listModelDetails, listModels, testProvider } from './provider-client'
@@ -147,6 +153,11 @@ export function registerIpc(): void {
         setTimeout(() => warmKnowledgeIndex(), 300)
       }
     }
+    if (settings.sync.enabled && settings.sync.mode === 'mqtt') {
+      startMqttSync()
+    } else {
+      stopMqttSync()
+    }
     if (
       settings.companion.enabled !== previous.companion.enabled ||
       settings.companion.port !== previous.companion.port
@@ -197,8 +208,12 @@ export function registerIpc(): void {
 
   ipcMain.handle('settings:modelInfo', () => getModelInfo(getSettings().provider))
 
-  ipcMain.handle('sync:status', () => getSyncStatus())
-  ipcMain.handle('sync:now', () => syncNow())
+  ipcMain.handle('sync:status', () =>
+    getSettings().sync.mode === 'mqtt' ? getMqttStatus() : getSyncStatus()
+  )
+  ipcMain.handle('sync:now', () =>
+    getSettings().sync.mode === 'mqtt' ? syncMqttNow() : syncNow()
+  )
   ipcMain.handle('sync:register', () => registerCloudAccount())
   ipcMain.handle('sync:login', () => loginCloudAccount())
   ipcMain.handle('sync:pickFolder', async (event) => {

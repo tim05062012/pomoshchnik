@@ -1,6 +1,6 @@
 {
   "name": "pomoshchnik",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Assistant: desktop AI chat with BYOK, OAuth, MCP and documents",
   "main": "./out/main/index.js",
   "author": "Pomoshchnik",
@@ -27,6 +27,7 @@
     "jszip": "^3.10.2",
     "linkedom": "^0.18.15",
     "mammoth": "^1.13.0",
+    "mqtt": "^5.17.0",
     "openai": "^7.68.0",
     "pptxgenjs": "^4.0.1",
     "turndown": "^7.2.5",

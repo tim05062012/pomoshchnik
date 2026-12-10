@@ -723,7 +723,16 @@ const EN: Record<string, string> = {
   'Войти': 'Sign in',
   'Создать аккаунт': 'Create account',
   'Аккаунт создан': 'Account created',
-  'Вход выполнен': 'Signed in'
+  'Вход выполнен': 'Signed in',
+  'MQTT': 'MQTT',
+  'MQTT-брокер': 'MQTT broker',
+  'Публичный брокер не хранит ваши данные: сообщения зашифрованы, а старые очищаются. Для стабильности можно указать свой MQTT-брокер.':
+    'The public broker does not store your data: messages are encrypted and old ones are cleared. For stability you can use your own MQTT broker.',
+  'Код аккаунта': 'Account code',
+  'Вставьте код с другого устройства': 'Paste the code from another device',
+  'Создать код': 'Create code',
+  'Один код = один аккаунт. Введите его на всех устройствах. Код также является ключом шифрования — не публикуйте его.':
+    'One code = one account. Enter it on every device. The code is also the encryption key — do not share it publicly.'
 }
 
 export function translate(locale: Locale, ru: string, vars?: Vars): string {

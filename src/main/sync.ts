@@ -23,14 +23,14 @@ import type {
   VoiceSettings
 } from '../shared/types'
 
-interface SyncPrefs {
+export interface SyncPrefs {
   ui: UiSettings
   knowledge: KnowledgeSettings
   chat: ChatSettings
   voice: VoiceSettings
 }
 
-interface SyncPayload {
+export interface SyncPayload {
   version: 1
   updatedAt: number
   prefs: SyncPrefs
@@ -58,7 +58,7 @@ function encryptedFile(folder: string): string {
   return path.join(folder, 'assistant-sync.enc')
 }
 
-function localPrefs(settings: AppSettings): SyncPrefs {
+export function localPrefs(settings: AppSettings): SyncPrefs {
   return {
     ui: settings.ui,
     knowledge: settings.knowledge,
@@ -126,7 +126,7 @@ function writeRemote(folder: string, payload: SyncPayload, passphrase: string): 
   fs.writeFileSync(plainFile(folder), json, 'utf8')
 }
 
-function localConversations(): Conversation[] {
+export function localConversations(): Conversation[] {
   const result: Conversation[] = []
   for (const meta of listConversations()) {
     const conversation = getConversation(meta.id)
@@ -135,7 +135,7 @@ function localConversations(): Conversation[] {
   return result
 }
 
-function mergeConversations(
+export function mergeConversations(
   local: Conversation[],
   remote: Conversation[]
 ): Conversation[] {

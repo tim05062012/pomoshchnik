@@ -207,7 +207,7 @@ export interface ChatSettings {
 
 export interface SyncSettings {
   enabled: boolean
-  mode: 'folder' | 'cloud'
+  mode: 'folder' | 'cloud' | 'mqtt'
   folder: string
   passphrase: string
   serverUrl: string
@@ -216,6 +216,9 @@ export interface SyncSettings {
   token: string
   kdfSalt: string
   lastVersion: number
+  mqttUrl: string
+  mqttCode: string
+  mqttDeviceId: string
   lastSyncAt?: number
   localUpdatedAt?: number
 }
@@ -224,6 +227,7 @@ export interface SyncStatus {
   enabled: boolean
   folder: string
   syncing: boolean
+  connected?: boolean
   lastSyncAt?: number
   message?: string
   error?: string

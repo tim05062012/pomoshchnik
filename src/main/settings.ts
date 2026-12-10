@@ -61,7 +61,10 @@ const DEFAULT_SETTINGS: AppSettings = {
     password: '',
     token: '',
     kdfSalt: '',
-    lastVersion: 0
+    lastVersion: 0,
+    mqttUrl: 'wss://broker.hivemq.com:8884/mqtt',
+    mqttCode: '',
+    mqttDeviceId: ''
   },
   ui: {
     fontSize: 'normal',
@@ -275,7 +278,8 @@ function normalizeSync(raw: unknown): SyncSettings {
   const value = (raw ?? {}) as Partial<SyncSettings>
   return {
     enabled: value.enabled === true,
-    mode: value.mode === 'cloud' ? 'cloud' : 'folder',
+    mode:
+      value.mode === 'cloud' ? 'cloud' : value.mode === 'mqtt' ? 'mqtt' : 'folder',
     folder: typeof value.folder === 'string' ? value.folder : '',
     passphrase:
       typeof value.passphrase === 'string' ? decryptSecret(value.passphrase) : '',
@@ -289,6 +293,14 @@ function normalizeSync(raw: unknown): SyncSettings {
       typeof value.lastVersion === 'number' && value.lastVersion >= 0
         ? value.lastVersion
         : 0,
+    mqttUrl:
+      typeof value.mqttUrl === 'string' && value.mqttUrl
+        ? value.mqttUrl
+        : 'wss://broker.hivemq.com:8884/mqtt',
+    mqttCode:
+      typeof value.mqttCode === 'string' ? decryptSecret(value.mqttCode) : '',
+    mqttDeviceId:
+      typeof value.mqttDeviceId === 'string' ? value.mqttDeviceId : '',
     lastSyncAt:
       typeof value.lastSyncAt === 'number' && value.lastSyncAt > 0
         ? value.lastSyncAt
@@ -407,7 +419,8 @@ export function saveSettings(patch: Partial<AppSettings>): AppSettings {
       ...next.sync,
       passphrase: encryptSecret(next.sync.passphrase),
       password: encryptSecret(next.sync.password),
-      token: encryptSecret(next.sync.token)
+      token: encryptSecret(next.sync.token),
+      mqttCode: encryptSecret(next.sync.mqttCode)
     }
   }
 

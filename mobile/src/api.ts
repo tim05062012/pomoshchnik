@@ -39,6 +39,9 @@ export interface Config {
   syncToken: string
   syncKdfSalt: string
   syncLastVersion: number
+  mqttUrl: string
+  mqttCode: string
+  mqttDeviceId: string
 }
 
 export interface Preset {
@@ -585,7 +588,13 @@ export function loadConfig(fallbackLocale: 'ru' | 'en'): Config {
       syncToken: typeof raw?.syncToken === 'string' ? raw.syncToken : '',
       syncKdfSalt: typeof raw?.syncKdfSalt === 'string' ? raw.syncKdfSalt : '',
       syncLastVersion:
-        typeof raw?.syncLastVersion === 'number' ? raw.syncLastVersion : 0
+        typeof raw?.syncLastVersion === 'number' ? raw.syncLastVersion : 0,
+      mqttUrl:
+        typeof raw?.mqttUrl === 'string' && raw.mqttUrl
+          ? raw.mqttUrl
+          : 'wss://broker.hivemq.com:8884/mqtt',
+      mqttCode: typeof raw?.mqttCode === 'string' ? raw.mqttCode : '',
+      mqttDeviceId: typeof raw?.mqttDeviceId === 'string' ? raw.mqttDeviceId : ''
     }
   } catch {
     return {
@@ -602,7 +611,10 @@ export function loadConfig(fallbackLocale: 'ru' | 'en'): Config {
       syncPassword: '',
       syncToken: '',
       syncKdfSalt: '',
-      syncLastVersion: 0
+      syncLastVersion: 0,
+      mqttUrl: 'wss://broker.hivemq.com:8884/mqtt',
+      mqttCode: '',
+      mqttDeviceId: ''
     }
   }
 }

@@ -210,6 +210,14 @@ export function SettingsModal({
     if (folder) setSync({ ...sync, folder })
   }
 
+  const generateMqttCode = (): void => {
+    const bytes = crypto.getRandomValues(new Uint8Array(24))
+    let binary = ''
+    for (const byte of bytes) binary += String.fromCharCode(byte)
+    const code = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+    setSync({ ...sync, mode: 'mqtt', enabled: true, mqttCode: code })
+  }
+
   const rotateCompanion = async (): Promise<void> => {
     try {
       setCompanionInfo(await window.api.rotateCompanionCode())
@@ -828,6 +836,13 @@ export function SettingsModal({
                     >
                       {t('Облако')}
                     </button>
+                    <button
+                      type="button"
+                      className={sync.mode === 'mqtt' ? 'active' : ''}
+                      onClick={() => setSync({ ...sync, mode: 'mqtt', enabled: true })}
+                    >
+                      {t('MQTT')}
+                    </button>
                   </div>
                 </div>
                 <div className="field">
@@ -881,6 +896,65 @@ export function SettingsModal({
                       <span className="field-hint">
                         {t(
                           'Если задан пароль, файл синхронизации шифруется. На всех устройствах должен быть одинаковый пароль. Без пароля файл хранится открытым текстом.'
+                        )}
+                      </span>
+                    </label>
+                  </>
+                ) : sync.mode === 'mqtt' ? (
+                  <>
+                    <label className="field">
+                      <span className="field-label">{t('MQTT-брокер')}</span>
+                      <input
+                        type="url"
+                        value={sync.mqttUrl}
+                        placeholder="wss://broker.hivemq.com:8884/mqtt"
+                        onChange={(event) =>
+                          setSync({ ...sync, mqttUrl: event.target.value })
+                        }
+                      />
+                      <span className="field-hint">
+                        {t(
+                          'Публичный брокер не хранит ваши данные: сообщения зашифрованы, а старые очищаются. Для стабильности можно указать свой MQTT-брокер.'
+                        )}
+                      </span>
+                    </label>
+                    <label className="field">
+                      <span className="field-label">{t('Код аккаунта')}</span>
+                      <input
+                        type="text"
+                        value={sync.mqttCode}
+                        spellCheck={false}
+                        autoComplete="off"
+                        placeholder={t('Вставьте код с другого устройства')}
+                        onChange={(event) =>
+                          setSync({ ...sync, mqttCode: event.target.value })
+                        }
+                      />
+                      <div className="provider-actions">
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-small"
+                          onClick={generateMqttCode}
+                        >
+                          {t('Создать код')}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-small"
+                          onClick={() => {
+                            if (sync.mqttCode) {
+                              void navigator.clipboard.writeText(sync.mqttCode)
+                              notify(t('Скопировано'), 'success')
+                            }
+                          }}
+                          disabled={!sync.mqttCode}
+                        >
+                          {t('Копировать')}
+                        </button>
+                      </div>
+                      <span className="field-hint">
+                        {t(
+                          'Один код = один аккаунт. Введите его на всех устройствах. Код также является ключом шифрования — не публикуйте его.'
                         )}
                       </span>
                     </label>
@@ -953,7 +1027,11 @@ export function SettingsModal({
                     onClick={() => void runSync()}
                     disabled={
                       syncBusy ||
-                      (sync.mode === 'folder' ? !sync.folder : !sync.serverUrl)
+                      (sync.mode === 'folder'
+                        ? !sync.folder
+                        : sync.mode === 'cloud'
+                          ? !sync.serverUrl
+                          : !sync.mqttCode)
                     }
                   >
                     {syncBusy ? (

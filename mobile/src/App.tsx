@@ -32,7 +32,7 @@ import {
   sendStandaloneStream,
   streamCompanionChat
 } from './api'
-import { authenticate, syncCloud } from './sync'
+import { MqttSync, buildAccountCode, buildDeviceId, type MqttStatus } from './mqttSync'
 import { renderMarkdown } from './markdown'
 
 type Screen = 'chat' | 'settings' | 'chats'
@@ -155,9 +155,11 @@ export default function App(): React.JSX.Element {
   const [pairingCode, setPairingCode] = useState('')
   const [pairingBusy, setPairingBusy] = useState(false)
   const [pairingError, setPairingError] = useState('')
-  const [syncBusy, setSyncBusy] = useState(false)
   const [syncMessage, setSyncMessage] = useState('')
   const [syncError, setSyncError] = useState('')
+  const [mqttStatus, setMqttStatus] = useState<MqttStatus | null>(null)
+  const mqttRef = useRef<MqttSync | null>(null)
+  const localChatsRef = useRef<Conversation[]>([])
   const [settingsSaved, setSettingsSaved] = useState(false)
   const endRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -435,6 +437,7 @@ export default function App(): React.JSX.Element {
           )
         }
         persistLocal(saved)
+        void mqttRef.current?.publish(true)
       }
     } catch (issue) {
       const message = issue instanceof Error ? issue.message : String(issue)
@@ -503,59 +506,47 @@ export default function App(): React.JSX.Element {
     setCurrent(latest ?? newConversation())
   }
 
-  const authSync = async (action: 'login' | 'register'): Promise<void> => {
-    setSyncBusy(true)
-    setSyncError('')
-    setSyncMessage('')
-    try {
-      const patch = await authenticate(config, action)
-      updateConfig(patch)
-      setSyncMessage(
-        action === 'register'
-          ? 'Аккаунт создан. Теперь нажмите «Синхронизировать».'
-          : 'Вход выполнен. Теперь нажмите «Синхронизировать».'
-      )
-    } catch (issue) {
-      setSyncError(issue instanceof Error ? issue.message : String(issue))
-    } finally {
-      setSyncBusy(false)
-    }
-  }
-
-  const runCloudSync = async (): Promise<void> => {
-    setSyncBusy(true)
-    setSyncError('')
-    setSyncMessage('')
-    try {
-      const result = await syncCloud(config, localChats)
-      setLocalChats(result.conversations)
-      saveLocalConversations(result.conversations)
-      updateConfig({
-        syncToken: result.token,
-        syncKdfSalt: result.kdfSalt,
-        syncLastVersion: result.lastVersion
-      })
-      setCurrent((previous) => {
-        if (!previous) return previous
-        return result.conversations.find((chat) => chat.id === previous.id) ?? previous
-      })
-      setSyncMessage(result.message)
-    } catch (issue) {
-      setSyncError(issue instanceof Error ? issue.message : String(issue))
-    } finally {
-      setSyncBusy(false)
-    }
-  }
+  useEffect(() => {
+    localChatsRef.current = localChats
+  }, [localChats])
 
   useEffect(() => {
-    if (!config.syncToken || !config.syncKdfSalt || !config.syncPassword) return
-    const timer = window.setTimeout(() => {
-      void runCloudSync()
-    }, 4000)
-    return () => window.clearTimeout(timer)
+    if (!config.mqttDeviceId) updateConfig({ mqttDeviceId: buildDeviceId() })
     // Run once on mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  useEffect(() => {
+    if (!config.mqttCode.trim()) {
+      mqttRef.current?.stop()
+      mqttRef.current = null
+      setMqttStatus(null)
+      return
+    }
+    const sync = new MqttSync(
+      config,
+      () => localChatsRef.current,
+      (conversations) => {
+        setLocalChats(conversations)
+        saveLocalConversations(conversations)
+        setCurrent((previous) =>
+          previous
+            ? conversations.find((chat) => chat.id === previous.id) ?? previous
+            : previous
+        )
+      },
+      (status) => setMqttStatus(status)
+    )
+    mqttRef.current = sync
+    setSyncError('')
+    void sync.start().catch((issue) => {
+      setSyncError(issue instanceof Error ? issue.message : String(issue))
+    })
+    return () => {
+      sync.stop()
+      if (mqttRef.current === sync) mqttRef.current = null
+    }
+  }, [config.mqttCode, config.mqttUrl, config.mqttDeviceId, config.locale])
 
   const preset = presetById(config.presetId)
   const contextLimit = guessContextWindow(config.model)
@@ -726,76 +717,64 @@ export default function App(): React.JSX.Element {
             </div>
 
             <div className="field">
-              <label>{t.mode}</label>
-              <div className="segmented">
-                <button
-                  type="button"
-                  className={config.mode === 'standalone' ? 'active' : ''}
-                  onClick={() => updateConfig({ mode: 'standalone' })}
-                >
-                  {t.standalone}
-                </button>
-                <button
-                  type="button"
-                  className={config.mode === 'companion' ? 'active' : ''}
-                  onClick={() => updateConfig({ mode: 'companion' })}
-                >
-                  {t.companion}
-                </button>
-              </div>
-            </div>
-
-            <div className="field">
               <label>Синхронизация</label>
               <input
                 type="url"
-                value={config.syncServerUrl}
-                placeholder="https://sync.example.com"
-                onChange={(event) => updateConfig({ syncServerUrl: event.target.value })}
+                value={config.mqttUrl}
+                placeholder="wss://broker.hivemq.com:8884/mqtt"
+                onChange={(event) => updateConfig({ mqttUrl: event.target.value })}
               />
               <input
-                type="email"
-                value={config.syncEmail}
-                placeholder="Email"
-                autoComplete="username"
-                onChange={(event) => updateConfig({ syncEmail: event.target.value })}
-              />
-              <input
-                type="password"
-                value={config.syncPassword}
-                placeholder="Пароль"
-                autoComplete="current-password"
-                onChange={(event) => updateConfig({ syncPassword: event.target.value })}
+                type="text"
+                value={config.mqttCode}
+                placeholder="Код аккаунта"
+                spellCheck={false}
+                autoComplete="off"
+                onChange={(event) => updateConfig({ mqttCode: event.target.value })}
               />
               <span className="hint">
-                Один аккаунт на всех устройствах. Пароль также шифрует чаты; сервер не видит их содержимое.
+                Один код = один аккаунт. Введите его на всех устройствах. Сообщения шифруются, брокер не видит содержимое.
               </span>
+              {mqttStatus ? (
+                <span className="hint">
+                  {mqttStatus.connected ? '● ' : '○ '}
+                  {mqttStatus.message}
+                </span>
+              ) : null}
               {syncMessage ? <span className="hint">{syncMessage}</span> : null}
               {syncError ? <div className="error-line">{syncError}</div> : null}
               <div className="sync-buttons">
                 <button
                   type="button"
                   className="ghost"
-                  disabled={syncBusy}
-                  onClick={() => void authSync('login')}
+                  onClick={() => {
+                    updateConfig({
+                      mqttCode: buildAccountCode(),
+                      mqttDeviceId: config.mqttDeviceId || buildDeviceId()
+                    })
+                    setSyncMessage('Код создан. Скопируйте его на другие устройства.')
+                  }}
                 >
-                  Войти
+                  Создать код
                 </button>
                 <button
                   type="button"
                   className="ghost"
-                  disabled={syncBusy}
-                  onClick={() => void authSync('register')}
+                  disabled={!config.mqttCode}
+                  onClick={() => {
+                    void navigator.clipboard.writeText(config.mqttCode)
+                    setSyncMessage('Код скопирован')
+                  }}
                 >
-                  Создать
+                  Копировать
                 </button>
                 <button
                   type="button"
                   className="primary compact"
-                  disabled={syncBusy}
-                  onClick={() => void runCloudSync()}
+                  disabled={!config.mqttCode}
+                  onClick={() => void mqttRef.current?.publish(true)}
                 >
-                  {syncBusy ? '…' : 'Синхронизировать'}
+                  Отправить
                 </button>
               </div>
             </div>

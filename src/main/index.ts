@@ -10,6 +10,7 @@ import { initUpdater, isInstallingUpdate } from './updater'
 import { warmKnowledgeIndex } from './rag'
 import { startCompanionServer } from './companion'
 import { syncNow } from './sync'
+import { startMqttSync, stopMqttSync } from './mqtt-sync'
 
 app.setName('pomoshchnik')
 
@@ -187,7 +188,9 @@ if (!gotLock) {
         console.error('Companion server failed:', error)
       })
     }
-    if (settings.sync.enabled && settings.sync.folder) {
+    if (settings.sync.enabled && settings.sync.mode === 'mqtt') {
+      startMqttSync()
+    } else if (settings.sync.enabled && settings.sync.folder) {
       setTimeout(() => void syncNow(), 6000)
       setInterval(() => void syncNow(), 5 * 60 * 1000)
     }
@@ -207,6 +210,7 @@ if (!gotLock) {
     quitting = true
     event.preventDefault()
     const finish = (): void => {
+      stopMqttSync()
       app.quit()
     }
     const timer = setTimeout(finish, 2500)
