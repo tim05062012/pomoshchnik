@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowRight, FolderOpen, KeyRound, Loader2, ShieldCheck } from 'lucide-react'
+import { ArrowRight, KeyRound, Loader2, ShieldCheck } from 'lucide-react'
 import type { AppSettings, ProviderSettings } from '../../../shared/types'
 import { getProviderPreset } from '../../../shared/providers'
 import { errorText } from '../utils'
@@ -15,7 +15,6 @@ interface Props {
 export function Onboarding({ settings, onDone }: Props): React.JSX.Element {
   const { t } = useI18n()
   const [provider, setProvider] = useState<ProviderSettings>(settings.provider)
-  const [workspace, setWorkspace] = useState(settings.workspace)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -26,11 +25,6 @@ export function Onboarding({ settings, onDone }: Props): React.JSX.Element {
     : preset.requiresKey &&
       !provider.apiKey.trim() &&
       !/localhost|127\.0\.0\.1/.test(provider.baseUrl)
-
-  const pickFolder = async (): Promise<void> => {
-    const selected = await window.api.pickWorkspace()
-    if (selected) setWorkspace(selected)
-  }
 
   const finish = async (skip = false): Promise<void> => {
     setError('')
@@ -50,7 +44,7 @@ export function Onboarding({ settings, onDone }: Props): React.JSX.Element {
     try {
       const saved = await window.api.saveSettings({
         provider: skip ? settings.provider : provider,
-        workspace,
+        workspace: settings.workspace,
         ui: settings.ui,
         onboardingDone: true
       })
@@ -82,23 +76,10 @@ export function Onboarding({ settings, onDone }: Props): React.JSX.Element {
           <ProviderFields value={provider} onChange={setProvider} compact />
         </div>
 
-        <div className="onboarding-section">
-          <div className="section-title">
-            <span className="section-number">2</span>
-            <FolderOpen size={18} />
-            {t('Куда сохранять файлы')}
-          </div>
-          <div className="folder-picker">
-            <div className="folder-path" title={workspace}>
-              {workspace}
-            </div>
-            <button type="button" className="btn btn-secondary" onClick={() => void pickFolder()}>
-              {t('Изменить')}
-            </button>
-          </div>
-          <div className="field-hint">
-            {t('Здесь будут появляться презентации, таблицы и документы, которые создаст помощник.')}
-          </div>
+        <div className="info-box">
+          {t(
+            'Папка не обязательна: помощник сразу готов к чату. Документы будут сохраняться в «Документы\\Assistant», а папку можно изменить позже в настройках.'
+          )}
         </div>
 
         {error ? <div className="inline-error">{error}</div> : null}

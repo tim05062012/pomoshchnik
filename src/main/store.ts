@@ -156,6 +156,28 @@ export function getConversation(id: string): Conversation | null {
   return readConversation(id)
 }
 
+export function importConversations(conversations: Conversation[]): number {
+  let written = 0
+  for (const conversation of conversations) {
+    if (!conversation || !SAFE_ID.test(conversation.id)) continue
+    try {
+      writeConversation({
+        ...conversation,
+        title: conversation.title || 'Новый чат',
+        createdAt: conversation.createdAt || Date.now(),
+        updatedAt: conversation.updatedAt || Date.now(),
+        messageCount: conversation.messages.length,
+        pinned: Boolean(conversation.pinned),
+        messages: conversation.messages
+      })
+      written++
+    } catch {
+      // skip malformed conversation
+    }
+  }
+  return written
+}
+
 export function getConversationMeta(id: string): ConversationMeta | null {
   const conv = readConversation(id)
   return conv ? toMeta(conv) : null

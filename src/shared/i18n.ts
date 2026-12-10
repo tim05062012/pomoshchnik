@@ -665,7 +665,52 @@ const EN: Record<string, string> = {
   'Чат разблокирован': 'Chat unblocked',
   'Разблокировать': 'Unblock',
   'Чат заблокирован до {time} из-за оскорблений':
-    'Chat blocked until {time} because of insults'
+    'Chat blocked until {time} because of insults',
+  'Встреча': 'Meeting',
+  'Запись встречи': 'Meeting recording',
+  'Assistant запишет системный звук и микрофон, расшифрует речь и составит протокол. Аудио не сохраняется — только текст.':
+    'Assistant records system audio and the microphone, transcribes speech and writes meeting notes. Audio is not saved — only text.',
+  'Название встречи': 'Meeting title',
+  'Собеседники должны быть предупреждены о записи. В некоторых программах системный звук может быть недоступен — тогда используется только микрофон.':
+    'Participants must be informed about the recording. Some apps do not expose system audio — then only the microphone is used.',
+  'Записываю системный звук и микрофон': 'Recording system audio and microphone',
+  'Записываю микрофон': 'Recording the microphone',
+  'Распознаю речь и готовлю протокол…': 'Transcribing speech and preparing notes…',
+  'Это может занять до минуты.': 'This can take up to a minute.',
+  'Запись обработана': 'Recording processed',
+  'Протокол': 'Meeting notes',
+  'Протокол не сформирован': 'No notes generated',
+  'Транскрипт': 'Transcript',
+  'Транскрипт пуст': 'Transcript is empty',
+  'Начать запись': 'Start recording',
+  'Остановить и расшифровать': 'Stop and transcribe',
+  'Обработка…': 'Processing…',
+  'Сохранить протокол': 'Save notes',
+  'Протокол сохранён': 'Meeting notes saved',
+  'Не удалось сохранить протокол': 'Could not save meeting notes',
+  'Не удалось распознать запись': 'Could not transcribe the recording',
+  'Нет доступа к микрофону и системному звуку':
+    'No access to the microphone or system audio',
+  'Не удалось получить звук для записи': 'Could not capture audio for recording',
+  'Остановить запись и закрыть?': 'Stop recording and close?',
+  'Синхронизация': 'Sync',
+  'Синхронизация чатов и настроек': 'Chat and settings sync',
+  'Выберите папку, которую синхронизирует Google Drive, OneDrive, Яндекс.Диск или другой облачный клиент. Приложение будет складывать туда чаты и настройки, а на другом устройстве — забирать их.':
+    'Choose a folder synced by Google Drive, OneDrive, Yandex Disk or another cloud client. The app stores chats and settings there and picks them up on another device.',
+  'Папка синхронизации': 'Sync folder',
+  'Папка не выбрана': 'No folder selected',
+  'Выбрать': 'Choose',
+  'Пароль шифрования (необязательно)': 'Encryption password (optional)',
+  'Один и тот же на всех устройствах': 'The same on all devices',
+  'Если задан пароль, файл синхронизации шифруется. На всех устройствах должен быть одинаковый пароль. Без пароля файл хранится открытым текстом.':
+    'If a password is set, the sync file is encrypted. The same password must be used on all devices. Without a password the file is stored as plain text.',
+  'Синхронизировать сейчас': 'Sync now',
+  'Синхронизация завершена': 'Sync completed',
+  'Последняя синхронизация: {time}': 'Last sync: {time}',
+  'Синхронизируются чаты и настройки интерфейса, знаний и поведения. API-ключи, OAuth-токены, MCP-секреты и путь рабочей папки остаются на каждом устройстве отдельно.':
+    'Chats and interface, knowledge and behavior settings are synced. API keys, OAuth tokens, MCP secrets and the working folder path stay on each device.',
+  'Папка не обязательна: помощник сразу готов к чату. Документы будут сохраняться в «Документы\\Assistant», а папку можно изменить позже в настройках.':
+    'A folder is optional: the assistant is ready to chat right away. Documents are saved to “Documents\\Assistant”, and you can change the folder later in settings.'
 }
 
 export function translate(locale: Locale, ru: string, vars?: Vars): string {

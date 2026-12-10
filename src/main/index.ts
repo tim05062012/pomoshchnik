@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, session, shell } from 'electron'
+import { app, BrowserWindow, desktopCapturer, Menu, session, shell } from 'electron'
 import type { MenuItemConstructorOptions } from 'electron'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -9,6 +9,7 @@ import { pluginManager } from './plugins/manager'
 import { initUpdater, isInstallingUpdate } from './updater'
 import { warmKnowledgeIndex } from './rag'
 import { startCompanionServer } from './companion'
+import { syncNow } from './sync'
 
 app.setName('pomoshchnik')
 
@@ -146,12 +147,28 @@ if (!gotLock) {
       (webContents, permission, callback) => {
         const url = webContents.getURL()
         const trusted = url.startsWith('file:') || url.includes('localhost:5173')
-        callback(permission === 'media' && trusted)
+        callback(
+          (permission === 'media' || permission === 'display-capture') && trusted
+        )
       }
     )
     session.defaultSession.setPermissionCheckHandler((_webContents, permission) => {
-      return permission === 'media'
+      return permission === 'media' || permission === 'display-capture'
     })
+    session.defaultSession.setDisplayMediaRequestHandler(
+      async (_request, callback) => {
+        try {
+          const sources = await desktopCapturer.getSources({
+            types: ['screen'],
+            thumbnailSize: { width: 0, height: 0 }
+          })
+          callback({ video: sources[0], audio: 'loopback' })
+        } catch {
+          callback({})
+        }
+      },
+      { useSystemPicker: false }
+    )
 
     registerIpc()
     createWindow()
@@ -169,6 +186,10 @@ if (!gotLock) {
       void startCompanionServer(settings.companion).catch((error) => {
         console.error('Companion server failed:', error)
       })
+    }
+    if (settings.sync.enabled && settings.sync.folder) {
+      setTimeout(() => void syncNow(), 6000)
+      setInterval(() => void syncNow(), 5 * 60 * 1000)
     }
 
     app.on('activate', () => {

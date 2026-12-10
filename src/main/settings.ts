@@ -13,6 +13,7 @@ import type {
   ChatSettings,
   CompanionSettings,
   KnowledgeSettings,
+  SyncSettings,
   McpServerSettings,
   OAuthTokens,
   PluginState,
@@ -49,6 +50,11 @@ const DEFAULT_SETTINGS: AppSettings = {
   chat: {
     insultGuard: true,
     blockMinutes: 10
+  },
+  sync: {
+    enabled: false,
+    folder: '',
+    passphrase: ''
   },
   ui: {
     fontSize: 'normal',
@@ -258,6 +264,24 @@ function normalizeChat(raw: unknown): ChatSettings {
   }
 }
 
+function normalizeSync(raw: unknown): SyncSettings {
+  const value = (raw ?? {}) as Partial<SyncSettings>
+  return {
+    enabled: value.enabled === true,
+    folder: typeof value.folder === 'string' ? value.folder : '',
+    passphrase:
+      typeof value.passphrase === 'string' ? decryptSecret(value.passphrase) : '',
+    lastSyncAt:
+      typeof value.lastSyncAt === 'number' && value.lastSyncAt > 0
+        ? value.lastSyncAt
+        : undefined,
+    localUpdatedAt:
+      typeof value.localUpdatedAt === 'number' && value.localUpdatedAt > 0
+        ? value.localUpdatedAt
+        : undefined
+  }
+}
+
 function normalizeCompanion(raw: unknown): CompanionSettings {
   const value = (raw ?? {}) as Partial<CompanionSettings>
   return {
@@ -307,6 +331,7 @@ function mergeSettings(base: AppSettings, patch: Partial<AppSettings>): AppSetti
     knowledge: normalizeKnowledge({ ...base.knowledge, ...(patch.knowledge ?? {}) }),
     companion: normalizeCompanion({ ...base.companion, ...(patch.companion ?? {}) }),
     chat: normalizeChat({ ...base.chat, ...(patch.chat ?? {}) }),
+    sync: normalizeSync({ ...base.sync, ...(patch.sync ?? {}) }),
     ui: normalizeUi(base.ui, patch.ui),
     onboardingDone:
       typeof patch.onboardingDone === 'boolean' ? patch.onboardingDone : base.onboardingDone
@@ -341,6 +366,9 @@ export function getSettings(force = false): AppSettings {
 export function saveSettings(patch: Partial<AppSettings>): AppSettings {
   const current = getSettings()
   const next = mergeSettings(current, patch)
+  if (Object.keys(patch).some((key) => key !== 'sync')) {
+    next.sync = { ...next.sync, localUpdatedAt: Date.now() }
+  }
   if (!next.workspace) next.workspace = defaultWorkspace()
   ensureDir(next.workspace)
 
@@ -356,6 +384,10 @@ export function saveSettings(patch: Partial<AppSettings>): AppSettings {
       ...next.search,
       tavilyKey: encryptSecret(next.search.tavilyKey),
       braveKey: encryptSecret(next.search.braveKey)
+    },
+    sync: {
+      ...next.sync,
+      passphrase: encryptSecret(next.sync.passphrase)
     }
   }
 

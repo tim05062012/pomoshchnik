@@ -205,6 +205,23 @@ export interface ChatSettings {
   blockMinutes: number
 }
 
+export interface SyncSettings {
+  enabled: boolean
+  folder: string
+  passphrase: string
+  lastSyncAt?: number
+  localUpdatedAt?: number
+}
+
+export interface SyncStatus {
+  enabled: boolean
+  folder: string
+  syncing: boolean
+  lastSyncAt?: number
+  message?: string
+  error?: string
+}
+
 export interface CompanionSettings {
   enabled: boolean
   port: number
@@ -240,6 +257,7 @@ export interface AppSettings {
   knowledge: KnowledgeSettings
   companion: CompanionSettings
   chat: ChatSettings
+  sync: SyncSettings
   ui: UiSettings
   onboardingDone: boolean
 }
@@ -314,6 +332,18 @@ export interface FilePreview {
 export interface TranscriptionResult {
   ok: boolean
   text?: string
+  error?: string
+}
+
+export interface MeetingSummaryResult {
+  ok: boolean
+  summary?: string
+  error?: string
+}
+
+export interface MeetingSaveResult {
+  ok: boolean
+  path?: string
   error?: string
 }
 

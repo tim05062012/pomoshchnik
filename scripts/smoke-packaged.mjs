@@ -432,6 +432,31 @@ try {
   if (!systemHits.length) throw new Error('System-wide knowledge search found nothing')
   console.log('system knowledge OK:', knowledgeStatus.roots.join(', '))
 
+  await page.locator('.sidebar-quick button').last().click()
+  await page.waitForSelector('.meeting-modal', { timeout: 10_000 })
+  await page.screenshot({ path: path.join(screenshots, 'packaged-meeting.png') })
+  await page.locator('.meeting-modal .modal-header .btn-ghost').click()
+
+  const meetingSummary = await page.evaluate(() =>
+    window.api.summarizeMeeting('Обсудили релиз. Решили выпустить в пятницу.', 'ru')
+  )
+  if (!meetingSummary.ok || !meetingSummary.summary) {
+    throw new Error(`Meeting summary failed: ${meetingSummary.error ?? 'empty'}`)
+  }
+  const meetingSaved = await page.evaluate(() =>
+    window.api.saveMeeting({
+      title: 'Проверка встречи',
+      transcript: 'Обсудили релиз. Решили выпустить в пятницу.',
+      summary: 'Релиз в пятницу.',
+      startedAt: Date.now() - 60_000,
+      endedAt: Date.now()
+    })
+  )
+  if (!meetingSaved.ok || !meetingSaved.path || !fs.existsSync(meetingSaved.path)) {
+    throw new Error(`Meeting save failed: ${meetingSaved.error ?? 'no file'}`)
+  }
+  console.log('meeting recorder OK')
+
   console.log('PACKAGED SMOKE OK. Screenshots:', screenshots)
 } catch (error) {
   console.error('PACKAGED SMOKE FAIL:', error)

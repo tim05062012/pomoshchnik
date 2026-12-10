@@ -28,6 +28,8 @@ import {
 } from './agent/runtime'
 import { exportConversation } from './chat-export'
 import { captureScreen, listWorkspaceTree, previewFile, transcribeAudio, trashFile } from './files'
+import { saveMeeting, summarizeMeeting } from './meetings'
+import { getSyncStatus, syncNow } from './sync'
 import { mcpManager, testMcpServer } from './mcp'
 import { pluginManager } from './plugins/manager'
 import { getModelInfo, listModelDetails, listModels, testProvider } from './provider-client'
@@ -190,6 +192,18 @@ export function registerIpc(): void {
 
   ipcMain.handle('settings:modelInfo', () => getModelInfo(getSettings().provider))
 
+  ipcMain.handle('sync:status', () => getSyncStatus())
+  ipcMain.handle('sync:now', () => syncNow())
+  ipcMain.handle('sync:pickFolder', async (event) => {
+    const win = windowFrom(event)
+    const result = await dialog.showOpenDialog(win ?? BrowserWindow.getAllWindows()[0], {
+      title: 'Выберите папку синхронизации',
+      properties: ['openDirectory', 'createDirectory'],
+      buttonLabel: 'Выбрать папку'
+    })
+    return result.canceled ? null : result.filePaths[0]
+  })
+
   ipcMain.handle('companion:info', () => getCompanionInfo())
   ipcMain.handle('companion:rotate', () => rotateCompanionPairingCode())
   ipcMain.handle('companion:reset', () => resetCompanionAccess())
@@ -318,6 +332,40 @@ export function registerIpc(): void {
         payload.language ?? 'auto'
       )
     }
+  )
+
+  ipcMain.handle(
+    'meetings:transcribe',
+    (
+      _event,
+      payload: { data: ArrayBuffer; mime: string; language: 'auto' | 'ru' | 'en' }
+    ) => {
+      return transcribeAudio(
+        new Uint8Array(payload.data),
+        payload.mime || 'audio/webm',
+        payload.language ?? 'auto'
+      )
+    }
+  )
+
+  ipcMain.handle(
+    'meetings:summarize',
+    (_event, payload: { transcript: string; locale: 'ru' | 'en' }) =>
+      summarizeMeeting(payload.transcript ?? '', payload.locale ?? 'ru')
+  )
+
+  ipcMain.handle(
+    'meetings:save',
+    (
+      _event,
+      payload: {
+        title: string
+        transcript: string
+        summary?: string
+        startedAt: number
+        endedAt: number
+      }
+    ) => saveMeeting(payload)
   )
 
   ipcMain.handle('conversations:list', () => listConversations())

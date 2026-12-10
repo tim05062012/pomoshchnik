@@ -15,6 +15,8 @@ import type {
   KnowledgeStatus,
   McpServerSettings,
   McpServerStatus,
+  MeetingSaveResult,
+  MeetingSummaryResult,
   ModelInfo,
   OAuthProviderId,
   OAuthStartResult,
@@ -25,6 +27,7 @@ import type {
   ProviderTestResult,
   SendMessagePayload,
   SendMessageResult,
+  SyncStatus,
   TranscriptionResult,
   UpdateStatus
 } from '../shared/types'
@@ -66,6 +69,10 @@ const api = {
   ): Promise<ModelInfo[]> =>
     ipcRenderer.invoke('settings:listModelDetails', provider, locale),
   getModelInfo: (): Promise<ModelInfo> => ipcRenderer.invoke('settings:modelInfo'),
+
+  getSyncStatus: (): Promise<SyncStatus> => ipcRenderer.invoke('sync:status'),
+  syncNow: (): Promise<SyncStatus> => ipcRenderer.invoke('sync:now'),
+  pickSyncFolder: (): Promise<string | null> => ipcRenderer.invoke('sync:pickFolder'),
 
   getCompanionInfo: (): Promise<CompanionInfo> => ipcRenderer.invoke('companion:info'),
   rotateCompanionCode: (): Promise<CompanionInfo> => ipcRenderer.invoke('companion:rotate'),
@@ -123,6 +130,24 @@ const api = {
     language: 'auto' | 'ru' | 'en'
   ): Promise<TranscriptionResult> =>
     ipcRenderer.invoke('voice:transcribe', { data, mime, language }),
+  transcribeMeeting: (
+    data: ArrayBuffer,
+    mime: string,
+    language: 'auto' | 'ru' | 'en'
+  ): Promise<TranscriptionResult> =>
+    ipcRenderer.invoke('meetings:transcribe', { data, mime, language }),
+  summarizeMeeting: (
+    transcript: string,
+    locale: 'ru' | 'en'
+  ): Promise<MeetingSummaryResult> =>
+    ipcRenderer.invoke('meetings:summarize', { transcript, locale }),
+  saveMeeting: (payload: {
+    title: string
+    transcript: string
+    summary?: string
+    startedAt: number
+    endedAt: number
+  }): Promise<MeetingSaveResult> => ipcRenderer.invoke('meetings:save', payload),
   getPathForFile: (file: File): string => webUtils.getPathForFile(file),
 
   listConversations: (): Promise<ConversationMeta[]> =>

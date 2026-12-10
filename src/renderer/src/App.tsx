@@ -29,6 +29,7 @@ import { EmptyState } from './components/EmptyState'
 import { FilesModal } from './components/FilesModal'
 import { I18nProvider } from './i18n'
 import { Logo } from './components/Logo'
+import { MeetingRecorder } from './components/MeetingRecorder'
 import { MessageBubble } from './components/MessageBubble'
 import { Onboarding } from './components/Onboarding'
 import { SettingsModal } from './components/SettingsModal'
@@ -73,6 +74,7 @@ export default function App(): React.JSX.Element {
   const [showSettings, setShowSettings] = useState(false)
   const [showTemplates, setShowTemplates] = useState(false)
   const [showFiles, setShowFiles] = useState(false)
+  const [showMeeting, setShowMeeting] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
   const [toast, setToast] = useState<{ message: string; kind: ToastKind } | null>(null)
   const [dragging, setDragging] = useState(false)
@@ -718,6 +720,7 @@ export default function App(): React.JSX.Element {
           onSettings={() => setShowSettings(true)}
           onTemplates={() => setShowTemplates(true)}
           onFiles={() => setShowFiles(true)}
+          onMeeting={() => setShowMeeting(true)}
           mcpConnected={mcpConnected}
         />
 
@@ -929,6 +932,10 @@ export default function App(): React.JSX.Element {
 
         {showFiles ? (
           <FilesModal onClose={() => setShowFiles(false)} notify={notify} />
+        ) : null}
+
+        {showMeeting ? (
+          <MeetingRecorder onClose={() => setShowMeeting(false)} notify={notify} />
         ) : null}
 
         {toast ? (

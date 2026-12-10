@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import {
   FolderOpen,
   LayoutTemplate,
+  Mic,
   Pin,
   PinOff,
   Plus,
@@ -27,6 +28,7 @@ interface Props {
   onSettings: () => void
   onTemplates: () => void
   onFiles: () => void
+  onMeeting: () => void
   mcpConnected: number
 }
 
@@ -42,6 +44,7 @@ export function Sidebar({
   onSettings,
   onTemplates,
   onFiles,
+  onMeeting,
   mcpConnected
 }: Props): React.JSX.Element {
   const { t, locale } = useI18n()
@@ -80,6 +83,10 @@ export function Sidebar({
         <button type="button" onClick={onFiles}>
           <FolderOpen size={16} />
           {t('Файлы')}
+        </button>
+        <button type="button" onClick={onMeeting}>
+          <Mic size={16} />
+          {t('Встреча')}
         </button>
       </div>
 

@@ -3,6 +3,7 @@ import {
   BookOpen,
   CalendarDays,
   Check,
+  Cloud,
   CloudSun,
   Coins,
   Database,
@@ -34,6 +35,8 @@ import type {
   CompanionSettings,
   KnowledgeSettings,
   KnowledgeStatus,
+  SyncSettings,
+  SyncStatus,
   McpServerSettings,
   McpServerStatus,
   PluginStatus,
@@ -53,6 +56,7 @@ type Tab =
   | 'files'
   | 'knowledge'
   | 'behavior'
+  | 'sync'
   | 'mobile'
   | 'plugins'
   | 'mcp'
@@ -103,6 +107,9 @@ export function SettingsModal({
   const [companion, setCompanion] = useState<CompanionSettings>(settings.companion)
   const [companionInfo, setCompanionInfo] = useState<CompanionInfo | null>(null)
   const [chat, setChat] = useState<ChatSettings>(settings.chat)
+  const [sync, setSync] = useState<SyncSettings>(settings.sync)
+  const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null)
+  const [syncBusy, setSyncBusy] = useState(false)
   const [mcpText, setMcpText] = useState(JSON.stringify(settings.mcpServers, null, 2))
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null)
   const [error, setError] = useState('')
@@ -118,6 +125,7 @@ export function SettingsModal({
     { id: 'files', label: t('Файлы'), icon: FolderOpen },
     { id: 'knowledge', label: t('Знания'), icon: Database },
     { id: 'behavior', label: t('Поведение'), icon: Shield },
+    { id: 'sync', label: t('Синхронизация'), icon: Cloud },
     { id: 'mobile', label: t('Телефон'), icon: Smartphone },
     { id: 'plugins', label: t('Плагины'), icon: Puzzle },
     { id: 'mcp', label: 'MCP', icon: Plug },
@@ -138,7 +146,30 @@ export function SettingsModal({
       .getCompanionInfo()
       .then(setCompanionInfo)
       .catch(() => setCompanionInfo(null))
+    window.api
+      .getSyncStatus()
+      .then(setSyncStatus)
+      .catch(() => setSyncStatus(null))
   }, [])
+
+  const runSync = async (): Promise<void> => {
+    setSyncBusy(true)
+    try {
+      const status = await window.api.syncNow()
+      setSyncStatus(status)
+      if (status.error) notify(status.error, 'error')
+      else notify(status.message ?? t('Синхронизация завершена'), 'success')
+    } catch (issue) {
+      notify(errorText(issue), 'error')
+    } finally {
+      setSyncBusy(false)
+    }
+  }
+
+  const pickSyncFolder = async (): Promise<void> => {
+    const folder = await window.api.pickSyncFolder()
+    if (folder) setSync({ ...sync, folder })
+  }
 
   const rotateCompanion = async (): Promise<void> => {
     try {
@@ -304,6 +335,7 @@ export function SettingsModal({
         knowledge,
         companion,
         chat,
+        sync,
         ui,
         mcpServers: parsed,
         onboardingDone: settings.onboardingDone
@@ -727,6 +759,100 @@ export function SettingsModal({
                 <div className="info-box">
                   {t(
                     'Блокировку можно снять вручную кнопкой над полем ввода в заблокированном чате.'
+                  )}
+                </div>
+              </section>
+            ) : null}
+
+            {tab === 'sync' ? (
+              <section>
+                <h3>{t('Синхронизация чатов и настроек')}</h3>
+                <p className="section-lead">
+                  {t(
+                    'Выберите папку, которую синхронизирует Google Drive, OneDrive, Яндекс.Диск или другой облачный клиент. Приложение будет складывать туда чаты и настройки, а на другом устройстве — забирать их.'
+                  )}
+                </p>
+                <div className="field">
+                  <span className="field-label">{t('Синхронизация')}</span>
+                  <div className="segmented">
+                    <button
+                      type="button"
+                      className={sync.enabled ? 'active' : ''}
+                      onClick={() => setSync({ ...sync, enabled: true })}
+                    >
+                      {t('Включено')}
+                    </button>
+                    <button
+                      type="button"
+                      className={!sync.enabled ? 'active' : ''}
+                      onClick={() => setSync({ ...sync, enabled: false })}
+                    >
+                      {t('Выключено')}
+                    </button>
+                  </div>
+                </div>
+                <div className="field">
+                  <span className="field-label">{t('Папка синхронизации')}</span>
+                  <div className="folder-picker">
+                    <div className="folder-path" title={sync.folder}>
+                      {sync.folder || t('Папка не выбрана')}
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => void pickSyncFolder()}
+                    >
+                      {t('Выбрать')}
+                    </button>
+                  </div>
+                </div>
+                <label className="field">
+                  <span className="field-label">{t('Пароль шифрования (необязательно)')}</span>
+                  <input
+                    type="password"
+                    value={sync.passphrase}
+                    autoComplete="off"
+                    placeholder={t('Один и тот же на всех устройствах')}
+                    onChange={(event) =>
+                      setSync({ ...sync, passphrase: event.target.value })
+                    }
+                  />
+                  <span className="field-hint">
+                    {t(
+                      'Если задан пароль, файл синхронизации шифруется. На всех устройствах должен быть одинаковый пароль. Без пароля файл хранится открытым текстом.'
+                    )}
+                  </span>
+                </label>
+                <div className="provider-actions">
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => void runSync()}
+                    disabled={syncBusy || !sync.folder}
+                  >
+                    {syncBusy ? (
+                      <Loader2 size={16} className="spin" />
+                    ) : (
+                      <RefreshCw size={16} />
+                    )}
+                    {t('Синхронизировать сейчас')}
+                  </button>
+                </div>
+                {syncStatus?.lastSyncAt ? (
+                  <div className="field-hint">
+                    {t('Последняя синхронизация: {time}', {
+                      time: new Date(syncStatus.lastSyncAt).toLocaleString(
+                        locale === 'en' ? 'en-US' : 'ru-RU'
+                      )
+                    })}
+                  </div>
+                ) : null}
+                {syncStatus?.error ? (
+                  <div className="inline-error">{syncStatus.error}</div>
+                ) : null}
+                <div className="info-box">
+                  {t(
+                    'Синхронизируются чаты и настройки интерфейса, знаний и поведения. API-ключи, OAuth-токены, MCP-секреты и путь рабочей папки остаются на каждом устройстве отдельно.'
                   )}
                 </div>
               </section>
