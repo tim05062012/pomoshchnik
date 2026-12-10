@@ -207,8 +207,15 @@ export interface ChatSettings {
 
 export interface SyncSettings {
   enabled: boolean
+  mode: 'folder' | 'cloud'
   folder: string
   passphrase: string
+  serverUrl: string
+  email: string
+  password: string
+  token: string
+  kdfSalt: string
+  lastVersion: number
   lastSyncAt?: number
   localUpdatedAt?: number
 }

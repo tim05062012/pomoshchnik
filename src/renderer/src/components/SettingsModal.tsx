@@ -152,13 +152,49 @@ export function SettingsModal({
       .catch(() => setSyncStatus(null))
   }, [])
 
+  const refreshSync = async (): Promise<void> => {
+    const fresh = await window.api.getSettings()
+    setSync(fresh.sync)
+  }
+
   const runSync = async (): Promise<void> => {
     setSyncBusy(true)
     try {
       const status = await window.api.syncNow()
       setSyncStatus(status)
+      await refreshSync()
       if (status.error) notify(status.error, 'error')
       else notify(status.message ?? t('Синхронизация завершена'), 'success')
+    } catch (issue) {
+      notify(errorText(issue), 'error')
+    } finally {
+      setSyncBusy(false)
+    }
+  }
+
+  const registerSync = async (): Promise<void> => {
+    setSyncBusy(true)
+    try {
+      const status = await window.api.registerSyncAccount()
+      setSyncStatus(status)
+      await refreshSync()
+      if (status.error) notify(status.error, 'error')
+      else notify(status.message ?? t('Аккаунт создан'), 'success')
+    } catch (issue) {
+      notify(errorText(issue), 'error')
+    } finally {
+      setSyncBusy(false)
+    }
+  }
+
+  const loginSync = async (): Promise<void> => {
+    setSyncBusy(true)
+    try {
+      const status = await window.api.loginSyncAccount()
+      setSyncStatus(status)
+      await refreshSync()
+      if (status.error) notify(status.error, 'error')
+      else notify(status.message ?? t('Вход выполнен'), 'success')
     } catch (issue) {
       notify(errorText(issue), 'error')
     } finally {
@@ -769,9 +805,28 @@ export function SettingsModal({
                 <h3>{t('Синхронизация чатов и настроек')}</h3>
                 <p className="section-lead">
                   {t(
-                    'Выберите папку, которую синхронизирует Google Drive, OneDrive, Яндекс.Диск или другой облачный клиент. Приложение будет складывать туда чаты и настройки, а на другом устройстве — забирать их.'
+                    'Один аккаунт для всех устройств. Можно синхронизировать через папку Google Drive/OneDrive или через собственный сервер Assistant Sync.'
                   )}
                 </p>
+                <div className="field">
+                  <span className="field-label">{t('Способ')}</span>
+                  <div className="segmented">
+                    <button
+                      type="button"
+                      className={sync.mode === 'folder' ? 'active' : ''}
+                      onClick={() => setSync({ ...sync, mode: 'folder' })}
+                    >
+                      {t('Папка')}
+                    </button>
+                    <button
+                      type="button"
+                      className={sync.mode === 'cloud' ? 'active' : ''}
+                      onClick={() => setSync({ ...sync, mode: 'cloud' })}
+                    >
+                      {t('Облако')}
+                    </button>
+                  </div>
+                </div>
                 <div className="field">
                   <span className="field-label">{t('Синхронизация')}</span>
                   <div className="segmented">
@@ -791,44 +846,112 @@ export function SettingsModal({
                     </button>
                   </div>
                 </div>
-                <div className="field">
-                  <span className="field-label">{t('Папка синхронизации')}</span>
-                  <div className="folder-picker">
-                    <div className="folder-path" title={sync.folder}>
-                      {sync.folder || t('Папка не выбрана')}
+
+                {sync.mode === 'folder' ? (
+                  <>
+                    <div className="field">
+                      <span className="field-label">{t('Папка синхронизации')}</span>
+                      <div className="folder-picker">
+                        <div className="folder-path" title={sync.folder}>
+                          {sync.folder || t('Папка не выбрана')}
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          onClick={() => void pickSyncFolder()}
+                        >
+                          {t('Выбрать')}
+                        </button>
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      onClick={() => void pickSyncFolder()}
-                    >
-                      {t('Выбрать')}
-                    </button>
-                  </div>
-                </div>
-                <label className="field">
-                  <span className="field-label">{t('Пароль шифрования (необязательно)')}</span>
-                  <input
-                    type="password"
-                    value={sync.passphrase}
-                    autoComplete="off"
-                    placeholder={t('Один и тот же на всех устройствах')}
-                    onChange={(event) =>
-                      setSync({ ...sync, passphrase: event.target.value })
-                    }
-                  />
-                  <span className="field-hint">
-                    {t(
-                      'Если задан пароль, файл синхронизации шифруется. На всех устройствах должен быть одинаковый пароль. Без пароля файл хранится открытым текстом.'
-                    )}
-                  </span>
-                </label>
+                    <label className="field">
+                      <span className="field-label">{t('Пароль шифрования (необязательно)')}</span>
+                      <input
+                        type="password"
+                        value={sync.passphrase}
+                        autoComplete="off"
+                        placeholder={t('Один и тот же на всех устройствах')}
+                        onChange={(event) =>
+                          setSync({ ...sync, passphrase: event.target.value })
+                        }
+                      />
+                      <span className="field-hint">
+                        {t(
+                          'Если задан пароль, файл синхронизации шифруется. На всех устройствах должен быть одинаковый пароль. Без пароля файл хранится открытым текстом.'
+                        )}
+                      </span>
+                    </label>
+                  </>
+                ) : (
+                  <>
+                    <label className="field">
+                      <span className="field-label">{t('Адрес сервера')}</span>
+                      <input
+                        type="url"
+                        value={sync.serverUrl}
+                        placeholder="https://sync.example.com"
+                        onChange={(event) =>
+                          setSync({ ...sync, serverUrl: event.target.value })
+                        }
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">Email</span>
+                      <input
+                        type="email"
+                        value={sync.email}
+                        autoComplete="username"
+                        onChange={(event) =>
+                          setSync({ ...sync, email: event.target.value })
+                        }
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">{t('Пароль')}</span>
+                      <input
+                        type="password"
+                        value={sync.password}
+                        autoComplete="current-password"
+                        onChange={(event) =>
+                          setSync({ ...sync, password: event.target.value })
+                        }
+                      />
+                      <span className="field-hint">
+                        {t(
+                          'Пароль также шифрует чаты на устройстве. Сервер не видит их содержимое.'
+                        )}
+                      </span>
+                    </label>
+                    <div className="provider-actions">
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        onClick={() => void loginSync()}
+                        disabled={syncBusy || !sync.serverUrl || !sync.email || !sync.password}
+                      >
+                        {t('Войти')}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        onClick={() => void registerSync()}
+                        disabled={syncBusy || !sync.serverUrl || !sync.email || !sync.password}
+                      >
+                        {t('Создать аккаунт')}
+                      </button>
+                    </div>
+                  </>
+                )}
+
                 <div className="provider-actions">
                   <button
                     type="button"
                     className="btn btn-secondary"
                     onClick={() => void runSync()}
-                    disabled={syncBusy || !sync.folder}
+                    disabled={
+                      syncBusy ||
+                      (sync.mode === 'folder' ? !sync.folder : !sync.serverUrl)
+                    }
                   >
                     {syncBusy ? (
                       <Loader2 size={16} className="spin" />

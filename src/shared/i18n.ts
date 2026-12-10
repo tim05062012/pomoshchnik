@@ -710,7 +710,20 @@ const EN: Record<string, string> = {
   'Синхронизируются чаты и настройки интерфейса, знаний и поведения. API-ключи, OAuth-токены, MCP-секреты и путь рабочей папки остаются на каждом устройстве отдельно.':
     'Chats and interface, knowledge and behavior settings are synced. API keys, OAuth tokens, MCP secrets and the working folder path stay on each device.',
   'Папка не обязательна: помощник сразу готов к чату. Документы будут сохраняться в «Документы\\Assistant», а папку можно изменить позже в настройках.':
-    'A folder is optional: the assistant is ready to chat right away. Documents are saved to “Documents\\Assistant”, and you can change the folder later in settings.'
+    'A folder is optional: the assistant is ready to chat right away. Documents are saved to “Documents\\Assistant”, and you can change the folder later in settings.',
+  'Один аккаунт для всех устройств. Можно синхронизировать через папку Google Drive/OneDrive или через собственный сервер Assistant Sync.':
+    'One account for all devices. Sync through a Google Drive/OneDrive folder or through your own Assistant Sync server.',
+  'Способ': 'Method',
+  'Папка': 'Folder',
+  'Облако': 'Cloud',
+  'Адрес сервера': 'Server address',
+  'Пароль': 'Password',
+  'Пароль также шифрует чаты на устройстве. Сервер не видит их содержимое.':
+    'The password also encrypts chats on the device. The server cannot see their content.',
+  'Войти': 'Sign in',
+  'Создать аккаунт': 'Create account',
+  'Аккаунт создан': 'Account created',
+  'Вход выполнен': 'Signed in'
 }
 
 export function translate(locale: Locale, ru: string, vars?: Vars): string {

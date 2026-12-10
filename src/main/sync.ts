@@ -1,4 +1,10 @@
-import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto'
+import {
+  createCipheriv,
+  createDecipheriv,
+  pbkdf2Sync,
+  randomBytes,
+  scryptSync
+} from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { getSettings, saveSettings } from './settings'
@@ -148,6 +154,192 @@ function mergeConversations(
   return [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt)
 }
 
+function cloudBase(url: string): string {
+  return url.trim().replace(/\/+$/, '')
+}
+
+function deriveCloudKey(password: string, kdfSalt: string): Buffer {
+  return pbkdf2Sync(password, Buffer.from(kdfSalt, 'base64'), 150_000, 32, 'sha256')
+}
+
+function encryptCloud(payload: SyncPayload, password: string, kdfSalt: string): string {
+  const iv = randomBytes(12)
+  const cipher = createCipheriv('aes-256-gcm', deriveCloudKey(password, kdfSalt), iv)
+  const data = Buffer.concat([cipher.update(JSON.stringify(payload), 'utf8'), cipher.final()])
+  return JSON.stringify({
+    version: 1,
+    iv: iv.toString('base64'),
+    tag: cipher.getAuthTag().toString('base64'),
+    data: data.toString('base64')
+  })
+}
+
+function decryptCloud(value: string, password: string, kdfSalt: string): SyncPayload {
+  const raw = JSON.parse(value) as {
+    iv: string
+    tag: string
+    data: string
+  }
+  const decipher = createDecipheriv(
+    'aes-256-gcm',
+    deriveCloudKey(password, kdfSalt),
+    Buffer.from(raw.iv, 'base64')
+  )
+  decipher.setAuthTag(Buffer.from(raw.tag, 'base64'))
+  const text = Buffer.concat([
+    decipher.update(Buffer.from(raw.data, 'base64')),
+    decipher.final()
+  ]).toString('utf8')
+  return JSON.parse(text) as SyncPayload
+}
+
+async function cloudRequest(
+  base: string,
+  path: string,
+  options: { method?: string; body?: unknown; token?: string } = {}
+): Promise<any> {
+  const response = await fetch(`${cloudBase(base)}${path}`, {
+    method: options.method ?? 'GET',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(options.token ? { Authorization: `Bearer ${options.token}` } : {})
+    },
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    signal: AbortSignal.timeout(30_000)
+  })
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    const error = new Error(data?.error ?? `HTTP ${response.status}`) as Error & {
+      status?: number
+    }
+    error.status = response.status
+    throw error
+  }
+  return data
+}
+
+async function cloudAuth(
+  settings: AppSettings,
+  action: 'login' | 'register'
+): Promise<{ token: string; kdfSalt: string }> {
+  const base = settings.sync.serverUrl
+  if (!base) throw new Error('Sync server URL is empty')
+  if (!settings.sync.email.trim()) throw new Error('Email is empty')
+  if (!settings.sync.password) throw new Error('Password is empty')
+  const data = await cloudRequest(base, `/api/${action}`, {
+    method: 'POST',
+    body: { email: settings.sync.email, password: settings.sync.password }
+  })
+  return { token: data.token, kdfSalt: data.kdfSalt }
+}
+
+export async function registerCloudAccount(): Promise<SyncStatus> {
+  const settings = getSettings()
+  lastError = undefined
+  try {
+    const session = await cloudAuth(settings, 'register')
+    saveSettings({
+      sync: {
+        ...settings.sync,
+        enabled: true,
+        mode: 'cloud',
+        token: session.token,
+        kdfSalt: session.kdfSalt,
+        lastVersion: 0
+      }
+    })
+    lastMessage = 'Аккаунт создан'
+  } catch (error) {
+    lastError = error instanceof Error ? error.message : String(error)
+  }
+  return getSyncStatus()
+}
+
+export async function loginCloudAccount(): Promise<SyncStatus> {
+  const settings = getSettings()
+  lastError = undefined
+  try {
+    const session = await cloudAuth(settings, 'login')
+    saveSettings({
+      sync: {
+        ...settings.sync,
+        enabled: true,
+        mode: 'cloud',
+        token: session.token,
+        kdfSalt: session.kdfSalt,
+        lastVersion: 0
+      }
+    })
+    lastMessage = 'Вход выполнен'
+  } catch (error) {
+    lastError = error instanceof Error ? error.message : String(error)
+  }
+  return getSyncStatus()
+}
+
+async function syncCloud(): Promise<void> {
+  let settings = getSettings()
+  if (!settings.sync.serverUrl.trim()) throw new Error('Sync server URL is empty')
+  if (!settings.sync.password) throw new Error('Sync password is empty')
+
+  if (!settings.sync.token || !settings.sync.kdfSalt) {
+    const session = await cloudAuth(settings, 'login')
+    settings = saveSettings({
+      sync: { ...settings.sync, token: session.token, kdfSalt: session.kdfSalt }
+    })
+  }
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const remote = await cloudRequest(settings.sync.serverUrl, '/api/blob', {
+      token: settings.sync.token
+    })
+    const remotePayload =
+      remote.data && settings.sync.kdfSalt
+        ? decryptCloud(remote.data, settings.sync.password, settings.sync.kdfSalt)
+        : null
+    const local = localConversations()
+    const conversations = mergeConversations(local, remotePayload?.conversations ?? [])
+    const remoteIsNewer =
+      remotePayload &&
+      remotePayload.updatedAt >
+        (settings.sync.localUpdatedAt ?? settings.sync.lastSyncAt ?? 0)
+    const prefs = remoteIsNewer ? remotePayload.prefs : localPrefs(settings)
+    const updatedAt = Date.now()
+    const payload: SyncPayload = { version: 1, updatedAt, prefs, conversations }
+    const encrypted = encryptCloud(payload, settings.sync.password, settings.sync.kdfSalt)
+
+    try {
+      const saved = await cloudRequest(settings.sync.serverUrl, '/api/blob', {
+        method: 'PUT',
+        token: settings.sync.token,
+        body: { version: remote.version, data: encrypted }
+      })
+      importConversations(conversations)
+      settings = saveSettings({
+        ui: prefs.ui,
+        knowledge: prefs.knowledge,
+        chat: prefs.chat,
+        voice: prefs.voice,
+        sync: {
+          ...settings.sync,
+          lastVersion: saved.version,
+          lastSyncAt: updatedAt,
+          localUpdatedAt: updatedAt
+        }
+      })
+      lastMessage =
+        remoteIsNewer
+          ? 'Чаты и настройки загружены из облака'
+          : 'Чаты и настройки отправлены в облако'
+      return
+    } catch (error) {
+      if ((error as { status?: number }).status !== 409) throw error
+      // Another device wrote in the meantime. Re-read and merge again.
+    }
+  }
+  throw new Error('Sync conflict: too many retries')
+}
+
 export function getSyncStatus(): SyncStatus {
   const settings = getSettings()
   return {
@@ -166,7 +358,7 @@ export async function syncNow(): Promise<SyncStatus> {
     lastError = 'Sync is disabled'
     return getSyncStatus()
   }
-  if (!settings.sync.folder.trim()) {
+  if (settings.sync.mode !== 'cloud' && !settings.sync.folder.trim()) {
     lastError = 'Sync folder is not selected'
     return getSyncStatus()
   }
@@ -175,6 +367,16 @@ export async function syncNow(): Promise<SyncStatus> {
   syncing = true
   lastError = undefined
   lastMessage = undefined
+  if (settings.sync.mode === 'cloud') {
+    try {
+      await syncCloud()
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : String(error)
+    } finally {
+      syncing = false
+    }
+    return getSyncStatus()
+  }
   try {
     const folder = settings.sync.folder
     const passphrase = settings.sync.passphrase

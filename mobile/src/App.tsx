@@ -29,9 +29,10 @@ import {
   presetById,
   saveConfig,
   saveLocalConversations,
-  sendStandalone,
+  sendStandaloneStream,
   streamCompanionChat
 } from './api'
+import { authenticate, syncCloud } from './sync'
 import { renderMarkdown } from './markdown'
 
 type Screen = 'chat' | 'settings' | 'chats'
@@ -154,6 +155,9 @@ export default function App(): React.JSX.Element {
   const [pairingCode, setPairingCode] = useState('')
   const [pairingBusy, setPairingBusy] = useState(false)
   const [pairingError, setPairingError] = useState('')
+  const [syncBusy, setSyncBusy] = useState(false)
+  const [syncMessage, setSyncMessage] = useState('')
+  const [syncError, setSyncError] = useState('')
   const [settingsSaved, setSettingsSaved] = useState(false)
   const endRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -411,8 +415,18 @@ export default function App(): React.JSX.Element {
         )
         void refreshCompanionChats()
       } else {
-        const answer = await sendStandalone(config, [...base.messages, userMessage])
-        updateAssistant({ content: answer })
+        let answer = ''
+        setStatus(t.thinking)
+        await sendStandaloneStream(
+          config,
+          [...base.messages, userMessage],
+          (delta) => {
+            answer += delta
+            setStatus('')
+            updateAssistant({ content: answer })
+          },
+          abortRef.current.signal
+        )
         const saved: Conversation = {
           ...withMessages,
           updatedAt: Date.now(),
@@ -488,6 +502,60 @@ export default function App(): React.JSX.Element {
     const latest = [...localChats].sort((a, b) => b.updatedAt - a.updatedAt)[0]
     setCurrent(latest ?? newConversation())
   }
+
+  const authSync = async (action: 'login' | 'register'): Promise<void> => {
+    setSyncBusy(true)
+    setSyncError('')
+    setSyncMessage('')
+    try {
+      const patch = await authenticate(config, action)
+      updateConfig(patch)
+      setSyncMessage(
+        action === 'register'
+          ? 'Аккаунт создан. Теперь нажмите «Синхронизировать».'
+          : 'Вход выполнен. Теперь нажмите «Синхронизировать».'
+      )
+    } catch (issue) {
+      setSyncError(issue instanceof Error ? issue.message : String(issue))
+    } finally {
+      setSyncBusy(false)
+    }
+  }
+
+  const runCloudSync = async (): Promise<void> => {
+    setSyncBusy(true)
+    setSyncError('')
+    setSyncMessage('')
+    try {
+      const result = await syncCloud(config, localChats)
+      setLocalChats(result.conversations)
+      saveLocalConversations(result.conversations)
+      updateConfig({
+        syncToken: result.token,
+        syncKdfSalt: result.kdfSalt,
+        syncLastVersion: result.lastVersion
+      })
+      setCurrent((previous) => {
+        if (!previous) return previous
+        return result.conversations.find((chat) => chat.id === previous.id) ?? previous
+      })
+      setSyncMessage(result.message)
+    } catch (issue) {
+      setSyncError(issue instanceof Error ? issue.message : String(issue))
+    } finally {
+      setSyncBusy(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!config.syncToken || !config.syncKdfSalt || !config.syncPassword) return
+    const timer = window.setTimeout(() => {
+      void runCloudSync()
+    }, 4000)
+    return () => window.clearTimeout(timer)
+    // Run once on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const preset = presetById(config.presetId)
   const contextLimit = guessContextWindow(config.model)
@@ -673,6 +741,61 @@ export default function App(): React.JSX.Element {
                   onClick={() => updateConfig({ mode: 'companion' })}
                 >
                   {t.companion}
+                </button>
+              </div>
+            </div>
+
+            <div className="field">
+              <label>Синхронизация</label>
+              <input
+                type="url"
+                value={config.syncServerUrl}
+                placeholder="https://sync.example.com"
+                onChange={(event) => updateConfig({ syncServerUrl: event.target.value })}
+              />
+              <input
+                type="email"
+                value={config.syncEmail}
+                placeholder="Email"
+                autoComplete="username"
+                onChange={(event) => updateConfig({ syncEmail: event.target.value })}
+              />
+              <input
+                type="password"
+                value={config.syncPassword}
+                placeholder="Пароль"
+                autoComplete="current-password"
+                onChange={(event) => updateConfig({ syncPassword: event.target.value })}
+              />
+              <span className="hint">
+                Один аккаунт на всех устройствах. Пароль также шифрует чаты; сервер не видит их содержимое.
+              </span>
+              {syncMessage ? <span className="hint">{syncMessage}</span> : null}
+              {syncError ? <div className="error-line">{syncError}</div> : null}
+              <div className="sync-buttons">
+                <button
+                  type="button"
+                  className="ghost"
+                  disabled={syncBusy}
+                  onClick={() => void authSync('login')}
+                >
+                  Войти
+                </button>
+                <button
+                  type="button"
+                  className="ghost"
+                  disabled={syncBusy}
+                  onClick={() => void authSync('register')}
+                >
+                  Создать
+                </button>
+                <button
+                  type="button"
+                  className="primary compact"
+                  disabled={syncBusy}
+                  onClick={() => void runCloudSync()}
+                >
+                  {syncBusy ? '…' : 'Синхронизировать'}
                 </button>
               </div>
             </div>

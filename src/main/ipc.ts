@@ -29,7 +29,12 @@ import {
 import { exportConversation } from './chat-export'
 import { captureScreen, listWorkspaceTree, previewFile, transcribeAudio, trashFile } from './files'
 import { saveMeeting, summarizeMeeting } from './meetings'
-import { getSyncStatus, syncNow } from './sync'
+import {
+  getSyncStatus,
+  loginCloudAccount,
+  registerCloudAccount,
+  syncNow
+} from './sync'
 import { mcpManager, testMcpServer } from './mcp'
 import { pluginManager } from './plugins/manager'
 import { getModelInfo, listModelDetails, listModels, testProvider } from './provider-client'
@@ -194,6 +199,8 @@ export function registerIpc(): void {
 
   ipcMain.handle('sync:status', () => getSyncStatus())
   ipcMain.handle('sync:now', () => syncNow())
+  ipcMain.handle('sync:register', () => registerCloudAccount())
+  ipcMain.handle('sync:login', () => loginCloudAccount())
   ipcMain.handle('sync:pickFolder', async (event) => {
     const win = windowFrom(event)
     const result = await dialog.showOpenDialog(win ?? BrowserWindow.getAllWindows()[0], {

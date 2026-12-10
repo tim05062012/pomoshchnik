@@ -53,8 +53,15 @@ const DEFAULT_SETTINGS: AppSettings = {
   },
   sync: {
     enabled: false,
+    mode: 'folder',
     folder: '',
-    passphrase: ''
+    passphrase: '',
+    serverUrl: '',
+    email: '',
+    password: '',
+    token: '',
+    kdfSalt: '',
+    lastVersion: 0
   },
   ui: {
     fontSize: 'normal',
@@ -268,9 +275,20 @@ function normalizeSync(raw: unknown): SyncSettings {
   const value = (raw ?? {}) as Partial<SyncSettings>
   return {
     enabled: value.enabled === true,
+    mode: value.mode === 'cloud' ? 'cloud' : 'folder',
     folder: typeof value.folder === 'string' ? value.folder : '',
     passphrase:
       typeof value.passphrase === 'string' ? decryptSecret(value.passphrase) : '',
+    serverUrl: typeof value.serverUrl === 'string' ? value.serverUrl : '',
+    email: typeof value.email === 'string' ? value.email : '',
+    password:
+      typeof value.password === 'string' ? decryptSecret(value.password) : '',
+    token: typeof value.token === 'string' ? decryptSecret(value.token) : '',
+    kdfSalt: typeof value.kdfSalt === 'string' ? value.kdfSalt : '',
+    lastVersion:
+      typeof value.lastVersion === 'number' && value.lastVersion >= 0
+        ? value.lastVersion
+        : 0,
     lastSyncAt:
       typeof value.lastSyncAt === 'number' && value.lastSyncAt > 0
         ? value.lastSyncAt
@@ -387,7 +405,9 @@ export function saveSettings(patch: Partial<AppSettings>): AppSettings {
     },
     sync: {
       ...next.sync,
-      passphrase: encryptSecret(next.sync.passphrase)
+      passphrase: encryptSecret(next.sync.passphrase),
+      password: encryptSecret(next.sync.password),
+      token: encryptSecret(next.sync.token)
     }
   }
 

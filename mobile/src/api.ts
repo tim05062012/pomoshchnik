@@ -1,4 +1,5 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core'
+import { streamRequest } from './streamHttp'
 
 export type Role = 'user' | 'assistant'
 
@@ -32,6 +33,12 @@ export interface Config {
   serverUrl: string
   token: string
   locale: 'ru' | 'en'
+  syncServerUrl: string
+  syncEmail: string
+  syncPassword: string
+  syncToken: string
+  syncKdfSalt: string
+  syncLastVersion: number
 }
 
 export interface Preset {
@@ -223,16 +230,19 @@ function pruneHistory(
   ]
 }
 
+function systemPrompt(config: Config): string {
+  return config.locale === 'en'
+    ? 'You are Assistant, a concise and helpful AI assistant. Answer in the user language.'
+    : 'Ты Assistant — краткий и полезный ИИ-помощник. Отвечай на языке пользователя.'
+}
+
 async function sendOpenAICompatible(
   config: Config,
   messages: ChatMessage[]
 ): Promise<string> {
   const preset = presetById(config.presetId)
   const base = normalizeUrl(config.baseUrl || preset.baseUrl)
-  const system =
-    config.locale === 'en'
-      ? 'You are Assistant, a concise and helpful AI assistant. Answer in the user language.'
-      : 'Ты Assistant — краткий и полезный ИИ-помощник. Отвечай на языке пользователя.'
+  const system = systemPrompt(config)
   const response = await requestJson(`${base}/chat/completions`, {
     method: 'POST',
     headers: {
@@ -288,6 +298,125 @@ async function sendAnthropic(config: Config, messages: ChatMessage[]): Promise<s
   throw new Error(
     config.locale === 'en' ? 'Claude returned an empty answer' : 'Claude вернул пустой ответ'
   )
+}
+
+function consumeSse(buffer: string, onData: (payload: string) => void): string {
+  const lines = buffer.split(/\r?\n/)
+  const rest = lines.pop() ?? ''
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (!trimmed.startsWith('data:')) continue
+    const payload = trimmed.slice(5).trim()
+    if (payload && payload !== '[DONE]') onData(payload)
+  }
+  return rest
+}
+
+async function streamOpenAICompatible(
+  config: Config,
+  messages: ChatMessage[],
+  onDelta: (text: string) => void,
+  signal: AbortSignal
+): Promise<void> {
+  const preset = presetById(config.presetId)
+  const base = normalizeUrl(config.baseUrl || preset.baseUrl)
+  let buffer = ''
+  await streamRequest({
+    url: `${base}/chat/completions`,
+    headers: {
+      Authorization: `Bearer ${config.apiKey}`,
+      'Content-Type': 'application/json'
+    },
+    body: {
+      model: config.model,
+      messages: pruneHistory(messages, systemPrompt(config), config.model),
+      temperature: 0.4,
+      stream: true
+    },
+    signal,
+    onChunk: (chunk) => {
+      buffer += chunk
+      buffer = consumeSse(buffer, (payload) => {
+        try {
+          const event = JSON.parse(payload)
+          const content = event?.choices?.[0]?.delta?.content
+          if (typeof content === 'string' && content) onDelta(content)
+        } catch {
+          // ignore malformed keepalives
+        }
+      })
+    }
+  })
+}
+
+async function streamAnthropic(
+  config: Config,
+  messages: ChatMessage[],
+  onDelta: (text: string) => void,
+  signal: AbortSignal
+): Promise<void> {
+  const base = normalizeUrl(config.baseUrl || 'https://api.anthropic.com/v1')
+  const pruned = pruneHistory(messages, systemPrompt(config), config.model)
+  let buffer = ''
+  await streamRequest({
+    url: `${base}/messages`,
+    headers: {
+      'x-api-key': config.apiKey,
+      'anthropic-version': '2023-06-01',
+      'Content-Type': 'application/json'
+    },
+    body: {
+      model: config.model,
+      max_tokens: 4096,
+      system: systemPrompt(config),
+      messages: pruned
+        .filter((message) => message.role !== 'system')
+        .map((message) => ({ role: message.role, content: message.content })),
+      stream: true
+    },
+    signal,
+    onChunk: (chunk) => {
+      buffer += chunk
+      buffer = consumeSse(buffer, (payload) => {
+        try {
+          const event = JSON.parse(payload)
+          if (event.type === 'content_block_delta' && event.delta?.type === 'text_delta') {
+            const text = String(event.delta.text ?? '')
+            if (text) onDelta(text)
+          }
+          if (event.type === 'error') {
+            throw new Error(event.error?.message ?? 'Claude stream error')
+          }
+        } catch (error) {
+          if (error instanceof Error && error.message.includes('Claude')) throw error
+        }
+      })
+    }
+  })
+}
+
+export async function sendStandaloneStream(
+  config: Config,
+  messages: ChatMessage[],
+  onDelta: (text: string) => void,
+  signal: AbortSignal
+): Promise<void> {
+  if (!config.apiKey.trim()) {
+    throw new Error(
+      config.locale === 'en' ? 'Enter an API key in settings.' : 'Введите API-ключ в настройках.'
+    )
+  }
+  if (!config.model.trim()) {
+    throw new Error(
+      config.locale === 'en' ? 'Choose a model in settings.' : 'Выберите модель в настройках.'
+    )
+  }
+  const preset = presetById(config.presetId)
+  if (preset.protocol === 'anthropic') {
+    await streamAnthropic(config, messages, onDelta, signal)
+  } else {
+    await streamOpenAICompatible(config, messages, onDelta, signal)
+  }
 }
 
 export async function sendStandalone(
@@ -449,7 +578,14 @@ export function loadConfig(fallbackLocale: 'ru' | 'en'): Config {
       model: typeof raw?.model === 'string' && raw.model ? raw.model : PRESETS[0].models[0],
       serverUrl: typeof raw?.serverUrl === 'string' ? raw.serverUrl : '',
       token: typeof raw?.token === 'string' ? raw.token : '',
-      locale: raw?.locale === 'en' ? 'en' : fallbackLocale
+      locale: raw?.locale === 'en' ? 'en' : fallbackLocale,
+      syncServerUrl: typeof raw?.syncServerUrl === 'string' ? raw.syncServerUrl : '',
+      syncEmail: typeof raw?.syncEmail === 'string' ? raw.syncEmail : '',
+      syncPassword: typeof raw?.syncPassword === 'string' ? raw.syncPassword : '',
+      syncToken: typeof raw?.syncToken === 'string' ? raw.syncToken : '',
+      syncKdfSalt: typeof raw?.syncKdfSalt === 'string' ? raw.syncKdfSalt : '',
+      syncLastVersion:
+        typeof raw?.syncLastVersion === 'number' ? raw.syncLastVersion : 0
     }
   } catch {
     return {
@@ -460,7 +596,13 @@ export function loadConfig(fallbackLocale: 'ru' | 'en'): Config {
       model: PRESETS[0].models[0],
       serverUrl: '',
       token: '',
-      locale: fallbackLocale
+      locale: fallbackLocale,
+      syncServerUrl: '',
+      syncEmail: '',
+      syncPassword: '',
+      syncToken: '',
+      syncKdfSalt: '',
+      syncLastVersion: 0
     }
   }
 }

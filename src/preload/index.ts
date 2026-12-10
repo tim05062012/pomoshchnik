@@ -72,6 +72,8 @@ const api = {
 
   getSyncStatus: (): Promise<SyncStatus> => ipcRenderer.invoke('sync:status'),
   syncNow: (): Promise<SyncStatus> => ipcRenderer.invoke('sync:now'),
+  registerSyncAccount: (): Promise<SyncStatus> => ipcRenderer.invoke('sync:register'),
+  loginSyncAccount: (): Promise<SyncStatus> => ipcRenderer.invoke('sync:login'),
   pickSyncFolder: (): Promise<string | null> => ipcRenderer.invoke('sync:pickFolder'),
 
   getCompanionInfo: (): Promise<CompanionInfo> => ipcRenderer.invoke('companion:info'),
