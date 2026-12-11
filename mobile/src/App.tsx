@@ -21,6 +21,7 @@ import {
   SlidersHorizontal,
   Square,
   Trash2,
+  Volume2,
   Wifi,
   X
 } from 'lucide-react'
@@ -60,6 +61,8 @@ import {
   transcribeVoice,
   voiceSupported
 } from './voice'
+import { onSpeechDone, speakText, stopSpeaking, ttsSupported } from './tts'
+import { getPendingShare, type SharedPayload } from './share'
 import {
   MqttSync,
   buildAccountCode,
@@ -234,6 +237,13 @@ function toMeta(conversation: Conversation): ConversationMeta {
   }
 }
 
+function sharedFile(name: string, mime: string, data: string): File {
+  const binary = atob(data)
+  const bytes = new Uint8Array(binary.length)
+  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index)
+  return new File([bytes], name || 'shared-file', { type: mime || 'application/octet-stream' })
+}
+
 async function shrinkImage(file: File): Promise<string> {
   const url = URL.createObjectURL(file)
   try {
@@ -293,6 +303,7 @@ export default function App(): React.JSX.Element {
   const [goUsageBusy, setGoUsageBusy] = useState(false)
   const [recording, setRecording] = useState(false)
   const [voiceBusy, setVoiceBusy] = useState(false)
+  const [speakingId, setSpeakingId] = useState<string | null>(null)
   const [qwenDevice, setQwenDevice] = useState<QwenDevice | null>(null)
   const [qwenBusy, setQwenBusy] = useState(false)
   const [qwenMessage, setQwenMessage] = useState('')
@@ -445,6 +456,28 @@ export default function App(): React.JSX.Element {
   }, [])
 
   useEffect(() => () => qwenAbortRef.current?.abort(), [])
+
+  useEffect(() => {
+    let remove: (() => void) | undefined
+    void onSpeechDone(() => setSpeakingId(null))
+      .then((off) => {
+        remove = off
+      })
+      .catch(() => undefined)
+    return () => remove?.()
+  }, [])
+
+  const wasSendingRef = useRef(false)
+  useEffect(() => {
+    if (wasSendingRef.current && !sending && config.ttsEnabled) {
+      const last = current?.messages[current.messages.length - 1]
+      if (last?.role === 'assistant' && last.content && !last.error) {
+        void speakMessage(last.content, last.id)
+      }
+    }
+    wasSendingRef.current = sending
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sending])
 
   const refreshCompanionChats = useCallback(
     async (target: Config = config) => {
@@ -644,12 +677,16 @@ export default function App(): React.JSX.Element {
       }
       return
     }
+    updateConfig({
+      deletedChats: { ...(config.deletedChats ?? {}), [id]: Date.now() }
+    })
     setLocalChats((previous) => {
       const next = previous.filter((chat) => chat.id !== id)
       saveLocalConversations(next)
       return next
     })
     if (current?.id === id) setCurrent(newConversation())
+    void mqttRef.current?.publish(true)
   }
 
   const togglePin = (id: string): void => {
@@ -745,6 +782,66 @@ export default function App(): React.JSX.Element {
     [config.locale, useCompanion]
   )
 
+  const applyShare = useCallback(
+    async (payload: SharedPayload): Promise<void> => {
+      setScreen('chat')
+      const sharedText = payload.text?.trim()
+      if (sharedText) {
+        setText((previous) => (previous ? `${previous} ${sharedText}` : sharedText))
+      }
+      const accepted: ChatAttachment[] = []
+      for (const item of (payload.files ?? []).slice(0, 4)) {
+        try {
+          const file = sharedFile(item.name, item.mime, item.data)
+          if (item.mime.startsWith('image/')) {
+            accepted.push({
+              id: makeId(),
+              kind: 'image',
+              name: item.name || 'image',
+              mediaType: 'image/jpeg',
+              dataUrl: await shrinkImage(file)
+            })
+          } else if (
+            isOfficeFile(file.name) ||
+            /\.(txt|md|markdown|csv|json|html|xml|ya?ml|log|ini)$/i.test(file.name) ||
+            item.mime.startsWith('text/')
+          ) {
+            const value = await extractFileText(file)
+            if (value.trim()) {
+              accepted.push({ id: makeId(), kind: 'text', name: file.name, text: value })
+            }
+          }
+        } catch {
+          // skip unreadable shared file
+        }
+      }
+      if (accepted.length) {
+        setPendingAttachments((previous) => [...previous, ...accepted].slice(0, 6))
+      }
+      setStatus(
+        config.locale === 'en' ? 'Added from another app' : 'Добавлено из другого приложения'
+      )
+      window.setTimeout(() => setStatus(''), 2500)
+    },
+    [config.locale]
+  )
+
+  useEffect(() => {
+    const poll = (): void => {
+      if (document.visibilityState !== 'visible') return
+      void getPendingShare().then((payload) => {
+        if (payload) void applyShare(payload)
+      })
+    }
+    poll()
+    const timer = window.setInterval(poll, 3000)
+    document.addEventListener('visibilitychange', poll)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', poll)
+    }
+  }, [applyShare])
+
   const toggleVoice = async (): Promise<void> => {
     if (!voiceSupported()) {
       setError(
@@ -793,6 +890,28 @@ export default function App(): React.JSX.Element {
       setError(issue instanceof Error ? issue.message : String(issue))
     } finally {
       setVoiceBusy(false)
+    }
+  }
+
+  const speakMessage = async (text: string, id: string): Promise<void> => {
+    if (!ttsSupported()) {
+      setError(
+        config.locale === 'en'
+          ? 'Speech output works in the Android app'
+          : 'Озвучка работает в Android-приложении'
+      )
+      return
+    }
+    if (speakingId === id) {
+      await stopSpeaking().catch(() => undefined)
+      setSpeakingId(null)
+      return
+    }
+    try {
+      await speakText(text, config.locale === 'en' ? 'en-US' : 'ru-RU', config.ttsRate)
+      setSpeakingId(id)
+    } catch (issue) {
+      setError(issue instanceof Error ? issue.message : String(issue))
     }
   }
 
@@ -1334,10 +1453,26 @@ export default function App(): React.JSX.Element {
                   <div className={`bubble ${message.role} ${message.error ? 'error' : ''}`}>
                     {message.role === 'assistant' ? (
                       message.content ? (
-                        <div
-                          className="markdown"
-                          dangerouslySetInnerHTML={{ __html: renderMarkdown(message.content) }}
-                        />
+                        <>
+                          <div
+                            className="markdown"
+                            dangerouslySetInnerHTML={{ __html: renderMarkdown(message.content) }}
+                          />
+                          {!message.error ? (
+                            <button
+                              type="button"
+                              className="speak-button"
+                              onClick={() => void speakMessage(message.content, message.id)}
+                              title={config.locale === 'en' ? 'Read aloud' : 'Озвучить'}
+                            >
+                              {speakingId === message.id ? (
+                                <Square size={12} fill="currentColor" />
+                              ) : (
+                                <Volume2 size={14} />
+                              )}
+                            </button>
+                          ) : null}
+                        </>
                       ) : (
                         <div className="typing">
                           <span />
@@ -1885,6 +2020,42 @@ export default function App(): React.JSX.Element {
                 <option value="ru">Русский</option>
                 <option value="en">English</option>
               </select>
+            </div>
+            <div className="field">
+              <label>{config.locale === 'en' ? 'Read answers aloud' : 'Озвучивать ответы'}</label>
+              <div className="sync-buttons">
+                <button
+                  type="button"
+                  className={config.ttsEnabled ? 'primary compact' : 'ghost'}
+                  onClick={() => updateConfig({ ttsEnabled: true })}
+                >
+                  {config.locale === 'en' ? 'On' : 'Включено'}
+                </button>
+                <button
+                  type="button"
+                  className={!config.ttsEnabled ? 'primary compact' : 'ghost'}
+                  onClick={() => updateConfig({ ttsEnabled: false })}
+                >
+                  {config.locale === 'en' ? 'Off' : 'Выключено'}
+                </button>
+              </div>
+              {config.ttsEnabled ? (
+                <>
+                  <input
+                    type="range"
+                    min={0.5}
+                    max={2}
+                    step={0.1}
+                    value={config.ttsRate}
+                    onChange={(event) =>
+                      updateConfig({ ttsRate: Number(event.target.value) || 1 })
+                    }
+                  />
+                  <span className="hint">
+                    {config.locale === 'en' ? 'Speed' : 'Скорость'}: {config.ttsRate.toFixed(1)}
+                  </span>
+                </>
+              ) : null}
             </div>
             <div className="settings-divider" />
                 {config.token ? (

@@ -30,6 +30,7 @@ export interface SyncMetaPatch {
   lastDecisionAt?: number
   mqttDeviceName?: string
   mqttUpdatedAt?: number
+  deletedChats?: Record<string, number>
 }
 
 export interface SyncPrefs {
@@ -112,13 +113,40 @@ async function hashText(value: string): Promise<string> {
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
-function snapshot(conversations: Conversation[], prefs: Record<string, unknown>, updatedAt = Date.now()) {
+function snapshot(
+  conversations: Conversation[],
+  prefs: Record<string, unknown>,
+  updatedAt = Date.now(),
+  deleted: Record<string, number> = {}
+) {
   return {
     version: 1,
     updatedAt,
     prefs,
+    deleted,
     conversations: conversations.filter((conversation) => conversation.messages.length)
   }
+}
+
+function mergeDeleted(
+  left: Record<string, number> | undefined,
+  right: Record<string, number> | undefined
+): Record<string, number> {
+  const result: Record<string, number> = { ...(left ?? {}) }
+  for (const [id, at] of Object.entries(right ?? {})) {
+    if (!result[id] || at > result[id]) result[id] = at
+  }
+  return result
+}
+
+function applyDeletions(
+  conversations: Conversation[],
+  deleted: Record<string, number>
+): Conversation[] {
+  return conversations.filter((conversation) => {
+    const at = deleted[conversation.id]
+    return !at || at < (conversation.updatedAt ?? 0)
+  })
 }
 
 function merge(local: Conversation[], remote: Conversation[]): Conversation[] {
@@ -318,9 +346,18 @@ export class MqttSync {
   private async doPublish(force: boolean, updatedAt?: number): Promise<void> {
     const client = this.client
     if (!client || !this.key) return
-    const payload = snapshot(this.getConversations(), this.prefs(), updatedAt)
+    const payload = snapshot(
+      this.getConversations(),
+      this.prefs(),
+      updatedAt,
+      this.getConfig().deletedChats ?? {}
+    )
     const hash = await hashText(
-      JSON.stringify({ prefs: payload.prefs, conversations: payload.conversations })
+      JSON.stringify({
+        prefs: payload.prefs,
+        conversations: payload.conversations,
+        deleted: payload.deleted
+      })
     )
     if (!force && hash === this.lastContent) return
     const encrypted = await encrypt(JSON.stringify(payload), this.key)
@@ -422,7 +459,12 @@ export class MqttSync {
         }
         payload = await this.mergeAll()
       } else if (source === this.deviceId()) {
-        payload = snapshot(this.getConversations(), this.prefs())
+        payload = snapshot(
+          this.getConversations(),
+          this.prefs(),
+          Date.now(),
+          this.getConfig().deletedChats ?? {}
+        )
       } else {
         payload = await this.waitForSnapshot(source)
       }
@@ -438,23 +480,35 @@ export class MqttSync {
   }
 
   private applyPayload(payload: ReturnType<typeof snapshot>): void {
-    this.applyConversations(payload.conversations as Conversation[])
+    const deleted = mergeDeleted(this.getConfig().deletedChats, payload.deleted)
+    const conversations = applyDeletions(payload.conversations as Conversation[], deleted)
+    this.applyConversations(conversations)
     this.onPrefs(payload.prefs as SyncPrefs)
-    this.onMeta({ mqttUpdatedAt: payload.updatedAt })
+    this.onMeta({ mqttUpdatedAt: payload.updatedAt, deletedChats: deleted })
     this.lastContent = ''
     this.onStatus({ connected: true, message: 'Синхронизировано по выбору' })
   }
 
   private async mergeAll(): Promise<ReturnType<typeof snapshot>> {
-    let result = snapshot(this.getConversations(), this.prefs())
+    let result = snapshot(
+      this.getConversations(),
+      this.prefs(),
+      Date.now(),
+      this.getConfig().deletedChats ?? {}
+    )
     for (const [, remote] of this.snapshots) {
       const payload = await this.complete(remote)
       if (!payload) continue
+      const deleted = mergeDeleted(result.deleted, payload.deleted)
       result = {
         version: 1,
         updatedAt: Math.max(result.updatedAt, payload.updatedAt),
         prefs: payload.prefs,
-        conversations: merge(result.conversations, payload.conversations as Conversation[])
+        deleted,
+        conversations: applyDeletions(
+          merge(result.conversations, payload.conversations as Conversation[]),
+          deleted
+        )
       }
     }
     return result
@@ -501,10 +555,14 @@ export class MqttSync {
     if (!payload) return
     const localUpdated = this.getConfig().mqttUpdatedAt ?? 0
     if (payload.updatedAt <= localUpdated && this.getConversations().length) return
-    const merged = merge(this.getConversations(), payload.conversations as Conversation[])
+    const deleted = mergeDeleted(this.getConfig().deletedChats, payload.deleted)
+    const merged = applyDeletions(
+      merge(this.getConversations(), payload.conversations as Conversation[]),
+      deleted
+    )
     this.applyConversations(merged)
     this.onPrefs(payload.prefs as SyncPrefs)
-    this.onMeta({ mqttUpdatedAt: payload.updatedAt })
+    this.onMeta({ mqttUpdatedAt: payload.updatedAt, deletedChats: deleted })
     this.lastContent = ''
     await this.publish(false, payload.updatedAt)
   }

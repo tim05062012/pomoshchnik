@@ -9,6 +9,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { getSettings, saveSettings } from './settings'
 import {
+  deleteConversation,
   getConversation,
   importConversations,
   listConversations
@@ -35,6 +36,8 @@ export interface SyncPayload {
   updatedAt: number
   prefs: SyncPrefs
   conversations: Conversation[]
+  /** Deleted conversation id -> deletion timestamp. */
+  deleted?: Record<string, number>
 }
 
 interface EncryptedPayload {
@@ -133,6 +136,28 @@ export function localConversations(): Conversation[] {
     if (conversation) result.push(conversation)
   }
   return result
+}
+
+export function mergeDeleted(
+  left: Record<string, number> | undefined,
+  right: Record<string, number> | undefined
+): Record<string, number> {
+  const result: Record<string, number> = { ...(left ?? {}) }
+  for (const [id, at] of Object.entries(right ?? {})) {
+    if (!result[id] || at > result[id]) result[id] = at
+  }
+  return result
+}
+
+/** Removes conversations deleted at or after their last update. */
+export function applyDeletions(
+  conversations: Conversation[],
+  deleted: Record<string, number>
+): Conversation[] {
+  return conversations.filter((conversation) => {
+    const at = deleted[conversation.id]
+    return !at || at < (conversation.updatedAt ?? 0)
+  })
 }
 
 export function mergeConversations(
@@ -298,14 +323,18 @@ async function syncCloud(): Promise<void> {
         ? decryptCloud(remote.data, settings.sync.password, settings.sync.kdfSalt)
         : null
     const local = localConversations()
-    const conversations = mergeConversations(local, remotePayload?.conversations ?? [])
+    const deleted = mergeDeleted(settings.sync.deletedChats, remotePayload?.deleted)
+    const conversations = applyDeletions(
+      mergeConversations(local, remotePayload?.conversations ?? []),
+      deleted
+    )
     const remoteIsNewer =
       remotePayload &&
       remotePayload.updatedAt >
         (settings.sync.localUpdatedAt ?? settings.sync.lastSyncAt ?? 0)
     const prefs = remoteIsNewer ? remotePayload.prefs : localPrefs(settings)
     const updatedAt = Date.now()
-    const payload: SyncPayload = { version: 1, updatedAt, prefs, conversations }
+    const payload: SyncPayload = { version: 1, updatedAt, prefs, conversations, deleted }
     const encrypted = encryptCloud(payload, settings.sync.password, settings.sync.kdfSalt)
 
     try {
@@ -315,6 +344,10 @@ async function syncCloud(): Promise<void> {
         body: { version: remote.version, data: encrypted }
       })
       importConversations(conversations)
+      for (const conversation of localConversations()) {
+        const at = deleted[conversation.id]
+        if (at && at >= conversation.updatedAt) deleteConversation(conversation.id)
+      }
       settings = saveSettings({
         ui: prefs.ui,
         knowledge: prefs.knowledge,
@@ -324,7 +357,8 @@ async function syncCloud(): Promise<void> {
           ...settings.sync,
           lastVersion: saved.version,
           lastSyncAt: updatedAt,
-          localUpdatedAt: updatedAt
+          localUpdatedAt: updatedAt,
+          deletedChats: deleted
         }
       })
       lastMessage =
@@ -382,7 +416,11 @@ export async function syncNow(): Promise<SyncStatus> {
     const passphrase = settings.sync.passphrase
     const remote = readRemote(folder, passphrase)
     const local = localConversations()
-    const conversations = mergeConversations(local, remote?.conversations ?? [])
+    const deleted = mergeDeleted(settings.sync.deletedChats, remote?.deleted)
+    const conversations = applyDeletions(
+      mergeConversations(local, remote?.conversations ?? []),
+      deleted
+    )
 
     const remoteIsNewer =
       remote &&
@@ -394,10 +432,15 @@ export async function syncNow(): Promise<SyncStatus> {
       version: 1,
       updatedAt,
       prefs,
-      conversations
+      conversations,
+      deleted
     }
     writeRemote(folder, payload, passphrase)
     importConversations(conversations)
+    for (const conversation of localConversations()) {
+      const at = deleted[conversation.id]
+      if (at && at >= conversation.updatedAt) deleteConversation(conversation.id)
+    }
     saveSettings({
       ui: prefs.ui,
       knowledge: prefs.knowledge,
@@ -406,7 +449,8 @@ export async function syncNow(): Promise<SyncStatus> {
       sync: {
         ...settings.sync,
         lastSyncAt: updatedAt,
-        localUpdatedAt: updatedAt
+        localUpdatedAt: updatedAt,
+        deletedChats: deleted
       }
     })
     lastMessage =

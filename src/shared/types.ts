@@ -224,6 +224,8 @@ export interface SyncSettings {
   mqttDeviceName?: string
   knownDevices?: string[]
   lastDecisionAt?: number
+  /** Deleted conversation id -> deletion timestamp. */
+  deletedChats?: Record<string, number>
   lastSyncAt?: number
   localUpdatedAt?: number
 }

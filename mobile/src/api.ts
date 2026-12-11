@@ -73,6 +73,7 @@ export interface Config {
   knownDevices: string[]
   lastDecisionAt: number
   mqttUpdatedAt: number
+  deletedChats: Record<string, number>
   profiles: Record<string, ProviderProfile>
   oauthRefreshToken?: string
   oauthExpiresAt?: number
@@ -82,6 +83,8 @@ export interface Config {
   voiceKey: string
   voiceModel: string
   voiceLanguage: string
+  ttsEnabled: boolean
+  ttsRate: number
   insultGuard: boolean
   blockMinutes: number
 }
@@ -974,6 +977,10 @@ export function loadConfig(fallbackLocale: 'ru' | 'en'): Config {
         typeof raw?.lastDecisionAt === 'number' ? raw.lastDecisionAt : 0,
       mqttUpdatedAt:
         typeof raw?.mqttUpdatedAt === 'number' ? raw.mqttUpdatedAt : 0,
+      deletedChats:
+        raw?.deletedChats && typeof raw.deletedChats === 'object'
+          ? (raw.deletedChats as Record<string, number>)
+          : {},
       profiles:
         raw?.profiles && typeof raw.profiles === 'object'
           ? (raw.profiles as Record<string, ProviderProfile>)
@@ -997,6 +1004,11 @@ export function loadConfig(fallbackLocale: 'ru' | 'en'): Config {
         typeof raw?.voiceLanguage === 'string' && raw.voiceLanguage
           ? raw.voiceLanguage
           : 'auto',
+      ttsEnabled: raw?.ttsEnabled === true,
+      ttsRate:
+        typeof raw?.ttsRate === 'number' && raw.ttsRate >= 0.5 && raw.ttsRate <= 2
+          ? raw.ttsRate
+          : 1,
       insultGuard: raw?.insultGuard !== false,
       blockMinutes:
         typeof raw?.blockMinutes === 'number' &&
@@ -1028,6 +1040,7 @@ export function loadConfig(fallbackLocale: 'ru' | 'en'): Config {
       knownDevices: [],
       lastDecisionAt: 0,
       mqttUpdatedAt: 0,
+      deletedChats: {},
       profiles: {},
       systemPrompt: '',
       temperature: 0.4,
@@ -1035,6 +1048,8 @@ export function loadConfig(fallbackLocale: 'ru' | 'en'): Config {
       voiceKey: '',
       voiceModel: 'whisper-1',
       voiceLanguage: 'auto',
+      ttsEnabled: false,
+      ttsRate: 1,
       insultGuard: true,
       blockMinutes: 10
     }

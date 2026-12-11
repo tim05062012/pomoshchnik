@@ -9,11 +9,13 @@ import {
   randomUUID
 } from 'node:crypto'
 import { getSettings, saveSettings } from './settings'
-import { importConversations, replaceConversations } from './store'
+import { deleteConversation, importConversations, replaceConversations } from './store'
 import {
+  applyDeletions,
   localConversations,
   localPrefs,
   mergeConversations,
+  mergeDeleted,
   type SyncPayload
 } from './sync'
 import type { SyncChoiceState, SyncDevice, SyncStatus } from '../shared/types'
@@ -128,7 +130,13 @@ function decrypt(value: string, key: Buffer): string {
 /** Hash of what actually matters, without timestamps. */
 function contentHash(payload: SyncPayload): string {
   return createHash('sha256')
-    .update(JSON.stringify({ prefs: payload.prefs, conversations: payload.conversations }))
+    .update(
+      JSON.stringify({
+        prefs: payload.prefs,
+        conversations: payload.conversations,
+        deleted: payload.deleted ?? {}
+      })
+    )
     .digest('hex')
 }
 
@@ -138,7 +146,8 @@ function snapshot(updatedAt = Date.now()): SyncPayload {
     version: 1,
     updatedAt,
     prefs: localPrefs(settings),
-    conversations: localConversations()
+    conversations: localConversations(),
+    deleted: settings.sync.deletedChats ?? {}
   }
 }
 
@@ -297,11 +306,22 @@ function publishSnapshot(force = false, updatedAt?: number): Promise<void> {
 }
 
 function applyPayload(payload: SyncPayload, replace: boolean): void {
+  const settings = getSettings()
+  const deleted = mergeDeleted(settings.sync.deletedChats, payload.deleted)
+  const conversations = applyDeletions(payload.conversations, deleted)
   if (replace) {
-    replaceConversations(payload.conversations)
+    replaceConversations(conversations)
   } else {
-    const merged = mergeConversations(localConversations(), payload.conversations)
+    const merged = applyDeletions(
+      mergeConversations(localConversations(), conversations),
+      deleted
+    )
     importConversations(merged)
+  }
+  for (const conversation of localConversations()) {
+    if (deleted[conversation.id] && deleted[conversation.id] >= conversation.updatedAt) {
+      deleteConversation(conversation.id)
+    }
   }
   saveSettings({
     ui: payload.prefs.ui,
@@ -309,7 +329,8 @@ function applyPayload(payload: SyncPayload, replace: boolean): void {
     chat: payload.prefs.chat,
     voice: payload.prefs.voice,
     sync: {
-      ...getSettings().sync,
+      ...settings.sync,
+      deletedChats: deleted,
       lastSyncAt: Date.now(),
       localUpdatedAt: payload.updatedAt
     }
@@ -351,14 +372,19 @@ async function autoApplyRemote(device: string): Promise<void> {
   // chats must still land on it even though their timestamp is older.
   if (payload.updatedAt <= localUpdated && localConversations().length) return
   const local = snapshot(localUpdated)
-  const merged = mergeConversations(local.conversations, payload.conversations)
+  const deleted = mergeDeleted(local.deleted, payload.deleted)
+  const merged = applyDeletions(
+    mergeConversations(local.conversations, payload.conversations),
+    deleted
+  )
   const prefs =
     payload.updatedAt > localUpdated ? payload.prefs : localPrefs(settings)
   const mergedPayload: SyncPayload = {
     version: 1,
     updatedAt: Math.max(payload.updatedAt, Date.now()),
     prefs,
-    conversations: merged
+    conversations: merged,
+    deleted
   }
   applyPayload(mergedPayload, true)
   await publishSnapshot(false, mergedPayload.updatedAt)
@@ -373,12 +399,17 @@ function mergeAllSnapshots(): SyncPayload | null {
       result = payload
       continue
     }
-    const merged = mergeConversations(result.conversations, payload.conversations)
+    const deleted = mergeDeleted(result.deleted, payload.deleted)
+    const merged = applyDeletions(
+      mergeConversations(result.conversations, payload.conversations),
+      deleted
+    )
     result = {
       version: 1,
       updatedAt: Math.max(result.updatedAt, payload.updatedAt),
       prefs: payload.updatedAt > result.updatedAt ? payload.prefs : result.prefs,
-      conversations: merged
+      conversations: merged,
+      deleted
     }
   }
   return result

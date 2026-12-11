@@ -235,6 +235,29 @@ button {
   white-space: pre-wrap;
 }
 
+.bubble {
+  position: relative;
+}
+
+.speak-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  margin-top: 6px;
+  margin-left: -4px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  padding: 0;
+}
+
+.speak-button:active {
+  background: var(--panel-2);
+}
+
 .bubble-images {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));

@@ -67,7 +67,8 @@ const DEFAULT_SETTINGS: AppSettings = {
     mqttDeviceId: '',
     mqttDeviceName: '',
     knownDevices: [],
-    lastDecisionAt: 0
+    lastDecisionAt: 0,
+    deletedChats: {}
   },
   ui: {
     fontSize: 'normal',
@@ -313,6 +314,14 @@ function normalizeSync(raw: unknown): SyncSettings {
       typeof value.lastDecisionAt === 'number' && value.lastDecisionAt > 0
         ? value.lastDecisionAt
         : 0,
+    deletedChats:
+      value.deletedChats && typeof value.deletedChats === 'object'
+        ? Object.fromEntries(
+            Object.entries(value.deletedChats).filter(
+              ([id, at]) => typeof id === 'string' && typeof at === 'number' && at > 0
+            )
+          )
+        : {},
     lastSyncAt:
       typeof value.lastSyncAt === 'number' && value.lastSyncAt > 0
         ? value.lastSyncAt

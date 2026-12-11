@@ -416,7 +416,21 @@ export function registerIpc(): void {
   )
   ipcMain.handle('conversations:create', () => createConversation())
   ipcMain.handle('conversations:get', (_event, id: string) => getConversation(id))
-  ipcMain.handle('conversations:delete', (_event, id: string) => deleteConversation(id))
+  ipcMain.handle('conversations:delete', (_event, id: string) => {
+    const settings = getSettings()
+    const deletedChats: Record<string, number> = {
+      ...(settings.sync.deletedChats ?? {}),
+      [id]: Date.now()
+    }
+    saveSettings({
+      sync: { ...settings.sync, deletedChats, localUpdatedAt: Date.now() }
+    })
+    const ok = deleteConversation(id)
+    if (settings.sync.enabled && settings.sync.mode === 'mqtt') {
+      void syncMqttNow()
+    }
+    return ok
+  })
   ipcMain.handle('conversations:rename', (_event, payload: { id: string; title: string }) =>
     renameConversation(payload.id, payload.title)
   )
