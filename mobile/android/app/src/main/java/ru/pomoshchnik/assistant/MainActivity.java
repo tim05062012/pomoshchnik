@@ -13,6 +13,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(VoiceRecorderPlugin.class);
         registerPlugin(TtsPlugin.class);
         registerPlugin(ShareReceiverPlugin.class);
+        registerPlugin(FileSaverPlugin.class);
         super.onCreate(savedInstanceState);
         ShareReceiverPlugin.captureIntent(this, getIntent());
     }

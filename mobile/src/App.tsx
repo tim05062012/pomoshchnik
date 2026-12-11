@@ -5,6 +5,8 @@ import {
   ChevronDown,
   ChevronLeft,
   Download,
+  FileSpreadsheet,
+  FileText,
   LayoutTemplate,
   Link2,
   Loader2,
@@ -63,6 +65,19 @@ import {
 } from './voice'
 import { onSpeechDone, speakText, stopSpeaking, ttsSupported } from './tts'
 import { getPendingShare, type SharedPayload } from './share'
+import {
+  addKnowledgeFiles,
+  clearKnowledge,
+  knowledgeCount,
+  searchKnowledge
+} from './knowledge'
+import {
+  buildDocx,
+  buildXlsx,
+  createPdf,
+  saveBytes,
+  shareBytes
+} from './documents'
 import {
   MqttSync,
   buildAccountCode,
@@ -208,6 +223,19 @@ const TEMPLATES: Array<{ title: string; ru: string; en: string }> = [
   }
 ]
 
+function chatToText(conversation: Conversation): string {
+  const lines: string[] = [conversation.title || 'Assistant']
+  for (const message of conversation.messages) {
+    lines.push('')
+    lines.push(message.role === 'user' ? 'Вы:' : 'Assistant:')
+    if (message.content) lines.push(message.content)
+    for (const attachment of message.attachments ?? []) {
+      lines.push(`[${attachment.kind === 'image' ? 'изображение' : 'файл'}: ${attachment.name}]`)
+    }
+  }
+  return lines.join('\n')
+}
+
 function makeId(): string {
   if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID()
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`
@@ -289,6 +317,8 @@ export default function App(): React.JSX.Element {
   const [syncError, setSyncError] = useState('')
   const [mqttStatus, setMqttStatus] = useState<MqttStatus | null>(null)
   const [syncChoice, setSyncChoice] = useState<SyncChoiceState | null>(null)
+  const [exportOpen, setExportOpen] = useState(false)
+  const [exportAction, setExportAction] = useState<'share' | 'save'>('share')
   const [chatQuery, setChatQuery] = useState('')
   const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null)
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null)
@@ -303,6 +333,9 @@ export default function App(): React.JSX.Element {
   const [goUsageBusy, setGoUsageBusy] = useState(false)
   const [recording, setRecording] = useState(false)
   const [voiceBusy, setVoiceBusy] = useState(false)
+  const [knowledgeChunks, setKnowledgeChunks] = useState(0)
+  const [knowledgeBusy, setKnowledgeBusy] = useState(false)
+  const knowledgeInputRef = useRef<HTMLInputElement>(null)
   const [speakingId, setSpeakingId] = useState<string | null>(null)
   const [qwenDevice, setQwenDevice] = useState<QwenDevice | null>(null)
   const [qwenBusy, setQwenBusy] = useState(false)
@@ -893,6 +926,60 @@ export default function App(): React.JSX.Element {
     }
   }
 
+  const exportChat = async (format: 'docx' | 'xlsx' | 'pdf' | 'txt'): Promise<void> => {
+    if (!current) return
+    setExportOpen(false)
+    try {
+      const safe =
+        (current.title || 'Assistant')
+          .replace(/[\\/:*?"<>|]+/g, ' ')
+          .trim()
+          .slice(0, 60) || 'Assistant'
+      const text = chatToText(current)
+      if (format === 'docx') {
+        const bytes = await buildDocx(current.title || 'Assistant', text)
+        const run = exportAction === 'save' ? saveBytes : shareBytes
+        await run(`${safe}.docx`, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes)
+      } else if (format === 'xlsx') {
+        const rows: string[][] = [['Роль', 'Время', 'Сообщение']]
+        for (const message of current.messages) {
+          rows.push([
+            message.role === 'user' ? 'Вы' : 'Assistant',
+            new Date(message.createdAt).toLocaleString(
+              config.locale === 'en' ? 'en-US' : 'ru-RU'
+            ),
+            message.content || ''
+          ])
+        }
+        const bytes = await buildXlsx(current.title || 'Assistant', rows)
+        const run = exportAction === 'save' ? saveBytes : shareBytes
+        await run(
+          `${safe}.xlsx`,
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          bytes
+        )
+      } else if (format === 'pdf') {
+        await createPdf(`${safe}.pdf`, current.title || 'Assistant', text, exportAction)
+      } else {
+        const bytes = new TextEncoder().encode(text)
+        const run = exportAction === 'save' ? saveBytes : shareBytes
+        await run(`${safe}.txt`, 'text/plain', bytes)
+      }
+      setStatus(
+        exportAction === 'save'
+          ? config.locale === 'en'
+            ? 'Saved to Downloads'
+            : 'Сохранено в Загрузки'
+          : config.locale === 'en'
+            ? 'Export opened'
+            : 'Экспорт открыт'
+      )
+      window.setTimeout(() => setStatus(''), 2500)
+    } catch (issue) {
+      setError(issue instanceof Error ? issue.message : String(issue))
+    }
+  }
+
   const speakMessage = async (text: string, id: string): Promise<void> => {
     if (!ttsSupported()) {
       setError(
@@ -1095,6 +1182,9 @@ export default function App(): React.JSX.Element {
             // keep the current token; the provider will explain the failure
           }
         }
+        const knowledge = sendConfig.knowledgeEnabled
+          ? await searchKnowledge(value, 4)
+          : ''
         await sendStandaloneStream(
           sendConfig,
           [...base.messages, userMessage],
@@ -1103,7 +1193,8 @@ export default function App(): React.JSX.Element {
             setStatus('')
             updateAssistant({ content: answer })
           },
-          abortRef.current.signal
+          abortRef.current.signal,
+          knowledge
         )
         const saved: Conversation = {
           ...withMessages,
@@ -1189,6 +1280,10 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     configRef.current = config
   }, [config])
+
+  useEffect(() => {
+    void knowledgeCount().then(setKnowledgeChunks)
+  }, [])
 
   const checkUpdates = async (quiet = true): Promise<void> => {
     if (!isAndroid()) return
@@ -1349,6 +1444,14 @@ export default function App(): React.JSX.Element {
         <div className="topbar-actions">
           <button type="button" className="icon-button" onClick={() => setScreen('chats')}>
             <MessageSquarePlus size={21} />
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={() => setExportOpen(true)}
+            title={config.locale === 'en' ? 'Export chat' : 'Экспорт чата'}
+          >
+            <Download size={20} />
           </button>
           <button type="button" className="icon-button" onClick={() => setScreen('settings')}>
             <Settings size={21} />
@@ -2057,6 +2160,82 @@ export default function App(): React.JSX.Element {
                 </>
               ) : null}
             </div>
+            <div className="field">
+              <label>{config.locale === 'en' ? 'Knowledge base' : 'База знаний'}</label>
+              <div className="sync-buttons">
+                <button
+                  type="button"
+                  className={config.knowledgeEnabled ? 'primary compact' : 'ghost'}
+                  onClick={() => updateConfig({ knowledgeEnabled: true })}
+                >
+                  {config.locale === 'en' ? 'On' : 'Включена'}
+                </button>
+                <button
+                  type="button"
+                  className={!config.knowledgeEnabled ? 'primary compact' : 'ghost'}
+                  onClick={() => updateConfig({ knowledgeEnabled: false })}
+                >
+                  {config.locale === 'en' ? 'Off' : 'Выключена'}
+                </button>
+              </div>
+              <div className="sync-buttons">
+                <button
+                  type="button"
+                  className="ghost"
+                  disabled={knowledgeBusy}
+                  onClick={() => knowledgeInputRef.current?.click()}
+                >
+                  {knowledgeBusy ? (
+                    <Loader2 size={15} className="spin" />
+                  ) : (
+                    <Paperclip size={15} />
+                  )}
+                  {config.locale === 'en' ? 'Add files' : 'Добавить файлы'}
+                </button>
+                <button
+                  type="button"
+                  className="ghost"
+                  disabled={!knowledgeChunks}
+                  onClick={() => {
+                    void clearKnowledge().then(() => setKnowledgeChunks(0))
+                  }}
+                >
+                  <Trash2 size={15} /> {config.locale === 'en' ? 'Clear' : 'Очистить'}
+                </button>
+              </div>
+              <input
+                ref={knowledgeInputRef}
+                type="file"
+                hidden
+                multiple
+                accept=".pdf,.docx,.xlsx,.pptx,.txt,.md,.csv,.json,.html,.xml,.yml,.yaml,.log,.ts,.tsx,.js,.jsx,.py,.java,.kt,.css,.sql"
+                onChange={(event) => {
+                  const files = Array.from(event.target.files ?? [])
+                  event.currentTarget.value = ''
+                  if (!files.length) return
+                  setKnowledgeBusy(true)
+                  void addKnowledgeFiles(files)
+                    .then((added) => {
+                      setKnowledgeChunks((previous) => previous + added)
+                      setStatus(
+                        config.locale === 'en'
+                          ? `Indexed ${added} fragments`
+                          : `Проиндексировано фрагментов: ${added}`
+                      )
+                      window.setTimeout(() => setStatus(''), 2500)
+                    })
+                    .catch((issue) =>
+                      setError(issue instanceof Error ? issue.message : String(issue))
+                    )
+                    .finally(() => setKnowledgeBusy(false))
+                }}
+              />
+              <span className="hint">
+                {config.locale === 'en'
+                  ? `${knowledgeChunks} fragments indexed on this phone. Relevant excerpts are added to the answer.`
+                  : `Фрагментов в индексе: ${knowledgeChunks}. Подходящие куски добавляются к ответу.`}
+              </span>
+            </div>
             <div className="settings-divider" />
                 {config.token ? (
                   <div className="connected-card">
@@ -2377,6 +2556,51 @@ export default function App(): React.JSX.Element {
             >
               {config.locale === 'en' ? 'Merge all chats' : 'Объединить все чаты'}
             </button>
+          </div>
+        </div>
+      ) : null}
+
+      {exportOpen ? (
+        <div className="sheet-backdrop" onClick={() => setExportOpen(false)}>
+          <div className="model-sheet" onClick={(event) => event.stopPropagation()}>
+            <div className="sheet-grip" />
+            <div className="sheet-head">
+              <strong>{config.locale === 'en' ? 'Export chat' : 'Экспорт чата'}</strong>
+            </div>
+            <div className="sync-buttons">
+              <button
+                type="button"
+                className={exportAction === 'share' ? 'primary compact' : 'ghost'}
+                onClick={() => setExportAction('share')}
+              >
+                {config.locale === 'en' ? 'Share' : 'Поделиться'}
+              </button>
+              <button
+                type="button"
+                className={exportAction === 'save' ? 'primary compact' : 'ghost'}
+                onClick={() => setExportAction('save')}
+              >
+                {config.locale === 'en' ? 'Save to Downloads' : 'Сохранить в Загрузки'}
+              </button>
+            </div>
+            <div className="model-scroll">
+              <button type="button" className="model-row" onClick={() => void exportChat('docx')}>
+                <FileText size={18} />
+                <span className="model-name">Word (.docx)</span>
+              </button>
+              <button type="button" className="model-row" onClick={() => void exportChat('xlsx')}>
+                <FileSpreadsheet size={18} />
+                <span className="model-name">Excel (.xlsx)</span>
+              </button>
+              <button type="button" className="model-row" onClick={() => void exportChat('pdf')}>
+                <FileText size={18} />
+                <span className="model-name">PDF</span>
+              </button>
+              <button type="button" className="model-row" onClick={() => void exportChat('txt')}>
+                <FileText size={18} />
+                <span className="model-name">Text (.txt)</span>
+              </button>
+            </div>
           </div>
         </div>
       ) : null}

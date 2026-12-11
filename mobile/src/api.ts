@@ -85,6 +85,7 @@ export interface Config {
   voiceLanguage: string
   ttsEnabled: boolean
   ttsRate: number
+  knowledgeEnabled: boolean
   insultGuard: boolean
   blockMinutes: number
 }
@@ -579,13 +580,21 @@ function systemPrompt(config: Config): string {
     : 'Ты Assistant — краткий и полезный ИИ-помощник. Отвечай на языке пользователя.'
 }
 
+function promptWithKnowledge(config: Config, knowledge: string): string {
+  const base = systemPrompt(config)
+  return knowledge
+    ? `${base}\n\nUse the following excerpts from the user's knowledge base when they help. Cite the document name.\n\n${knowledge}`
+    : base
+}
+
 async function sendOpenAICompatible(
   config: Config,
-  messages: ChatMessage[]
+  messages: ChatMessage[],
+  knowledge = ''
 ): Promise<string> {
   const preset = presetById(config.presetId)
   const base = normalizeUrl(config.baseUrl || preset.baseUrl)
-  const system = systemPrompt(config)
+  const system = promptWithKnowledge(config, knowledge)
   const response = await requestJson(`${base}/chat/completions`, {
     method: 'POST',
     headers: {
@@ -608,12 +617,13 @@ async function sendOpenAICompatible(
   )
 }
 
-async function sendAnthropic(config: Config, messages: ChatMessage[]): Promise<string> {
+async function sendAnthropic(
+  config: Config,
+  messages: ChatMessage[],
+  knowledge = ''
+): Promise<string> {
   const base = normalizeUrl(config.baseUrl || 'https://api.anthropic.com/v1')
-  const system =
-    config.locale === 'en'
-      ? 'You are Assistant, a concise and helpful AI assistant.'
-      : 'Ты Assistant — краткий и полезный ИИ-помощник.'
+  const system = promptWithKnowledge(config, knowledge)
   const response = await requestJson(`${base}/messages`, {
     method: 'POST',
     headers: {
@@ -658,7 +668,8 @@ async function streamOpenAICompatible(
   config: Config,
   messages: ChatMessage[],
   onDelta: (text: string) => void,
-  signal: AbortSignal
+  signal: AbortSignal,
+  knowledge = ''
 ): Promise<void> {
   const preset = presetById(config.presetId)
   const base = normalizeUrl(config.baseUrl || preset.baseUrl)
@@ -672,7 +683,7 @@ async function streamOpenAICompatible(
     },
     body: {
       model: config.model,
-      messages: openAiMessages(messages, systemPrompt(config), config.model),
+      messages: openAiMessages(messages, promptWithKnowledge(config, knowledge), config.model),
       temperature: config.temperature ?? 0.4,
       stream: true
     },
@@ -696,7 +707,8 @@ async function streamAnthropic(
   config: Config,
   messages: ChatMessage[],
   onDelta: (text: string) => void,
-  signal: AbortSignal
+  signal: AbortSignal,
+  knowledge = ''
 ): Promise<void> {
   const base = normalizeUrl(config.baseUrl || 'https://api.anthropic.com/v1')
   let buffer = ''
@@ -711,8 +723,12 @@ async function streamAnthropic(
       model: config.model,
       max_tokens: 4096,
       temperature: config.temperature ?? 0.4,
-      system: systemPrompt(config),
-      messages: anthropicMessages(messages, systemPrompt(config), config.model),
+      system: promptWithKnowledge(config, knowledge),
+      messages: anthropicMessages(
+        messages,
+        promptWithKnowledge(config, knowledge),
+        config.model
+      ),
       stream: true
     },
     signal,
@@ -740,7 +756,8 @@ export async function sendStandaloneStream(
   config: Config,
   messages: ChatMessage[],
   onDelta: (text: string) => void,
-  signal: AbortSignal
+  signal: AbortSignal,
+  knowledge = ''
 ): Promise<void> {
   if (!config.apiKey.trim()) {
     throw new Error(
@@ -754,15 +771,16 @@ export async function sendStandaloneStream(
   }
   const preset = presetById(config.presetId)
   if (preset.protocol === 'anthropic') {
-    await streamAnthropic(config, messages, onDelta, signal)
+    await streamAnthropic(config, messages, onDelta, signal, knowledge)
   } else {
-    await streamOpenAICompatible(config, messages, onDelta, signal)
+    await streamOpenAICompatible(config, messages, onDelta, signal, knowledge)
   }
 }
 
 export async function sendStandalone(
   config: Config,
-  messages: ChatMessage[]
+  messages: ChatMessage[],
+  knowledge = ''
 ): Promise<string> {
   if (!config.apiKey.trim()) {
     throw new Error(
@@ -775,8 +793,8 @@ export async function sendStandalone(
     )
   }
   const preset = presetById(config.presetId)
-  if (preset.protocol === 'anthropic') return sendAnthropic(config, messages)
-  return sendOpenAICompatible(config, messages)
+  if (preset.protocol === 'anthropic') return sendAnthropic(config, messages, knowledge)
+  return sendOpenAICompatible(config, messages, knowledge)
 }
 
 export async function pairCompanion(
@@ -1009,6 +1027,7 @@ export function loadConfig(fallbackLocale: 'ru' | 'en'): Config {
         typeof raw?.ttsRate === 'number' && raw.ttsRate >= 0.5 && raw.ttsRate <= 2
           ? raw.ttsRate
           : 1,
+      knowledgeEnabled: raw?.knowledgeEnabled === true,
       insultGuard: raw?.insultGuard !== false,
       blockMinutes:
         typeof raw?.blockMinutes === 'number' &&
@@ -1050,6 +1069,7 @@ export function loadConfig(fallbackLocale: 'ru' | 'en'): Config {
       voiceLanguage: 'auto',
       ttsEnabled: false,
       ttsRate: 1,
+      knowledgeEnabled: false,
       insultGuard: true,
       blockMinutes: 10
     }
