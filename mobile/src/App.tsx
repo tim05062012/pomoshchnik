@@ -5,10 +5,14 @@ import {
   ChevronDown,
   ChevronLeft,
   Download,
+  LayoutTemplate,
   Link2,
   Loader2,
   MessageSquarePlus,
+  Mic,
   Paperclip,
+  Pencil,
+  Pin,
   Plug,
   RefreshCw,
   Search,
@@ -25,7 +29,9 @@ import {
   type ChatMessage,
   type Config,
   type ImageAttachment,
+  type ProviderProfile,
   type TextAttachment,
+  type UsageMeter,
   type Conversation,
   type ConversationMeta,
   PRESETS,
@@ -33,6 +39,7 @@ import {
   createCompanionConversation,
   deleteCompanionConversation,
   getCompanionConversation,
+  getOpencodeUsage,
   guessContextWindow,
   listCompanionConversations,
   listProviderModels,
@@ -46,6 +53,13 @@ import {
   streamCompanionChat
 } from './api'
 import { insultBlockMessage, isInsult } from './moderation'
+import { extractFileText, isOfficeFile } from './files'
+import {
+  startVoiceRecording,
+  stopVoiceRecording,
+  transcribeVoice,
+  voiceSupported
+} from './voice'
 import {
   MqttSync,
   buildAccountCode,
@@ -148,6 +162,49 @@ const T = {
   }
 }
 
+const TEMPLATES: Array<{ title: string; ru: string; en: string }> = [
+  {
+    title: 'План на день',
+    ru: 'Составь план на день и расставь приоритеты: ',
+    en: 'Make a plan for the day and prioritize: '
+  },
+  {
+    title: 'Краткое резюме',
+    ru: 'Сделай краткое резюме текста, выдели главное и решения: ',
+    en: 'Summarize the text, highlight the key points and decisions: '
+  },
+  {
+    title: 'Объясни просто',
+    ru: 'Объясни простыми словами, как для новичка: ',
+    en: 'Explain in simple terms, as for a beginner: '
+  },
+  {
+    title: 'Найди ошибки',
+    ru: 'Найди ошибки и слабые места, предложи исправления: ',
+    en: 'Find mistakes and weak spots, suggest fixes: '
+  },
+  {
+    title: 'Перевод',
+    ru: 'Переведи на английский и объясни сложные места: ',
+    en: 'Translate to English and explain the tricky parts: '
+  },
+  {
+    title: 'Письмо',
+    ru: 'Напиши письмо в деловом стиле: ',
+    en: 'Write a business-style email: '
+  },
+  {
+    title: 'Код',
+    ru: 'Помоги с кодом, объясни проблему и предложи исправление: ',
+    en: 'Help with code, explain the problem and suggest a fix: '
+  },
+  {
+    title: 'Идеи',
+    ru: 'Предложи 10 идей по теме: ',
+    en: 'Suggest 10 ideas about: '
+  }
+]
+
 function makeId(): string {
   if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID()
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`
@@ -172,7 +229,8 @@ function toMeta(conversation: Conversation): ConversationMeta {
     createdAt: conversation.createdAt,
     updatedAt: conversation.updatedAt,
     messageCount: conversation.messages.length,
-    pinned: false
+    pinned: Boolean(conversation.pinned),
+    blockedUntil: conversation.blockedUntil
   }
 }
 
@@ -221,6 +279,8 @@ export default function App(): React.JSX.Element {
   const [syncError, setSyncError] = useState('')
   const [mqttStatus, setMqttStatus] = useState<MqttStatus | null>(null)
   const [syncChoice, setSyncChoice] = useState<SyncChoiceState | null>(null)
+  const [chatQuery, setChatQuery] = useState('')
+  const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null)
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null)
   const [updateProgress, setUpdateProgress] = useState<number | null>(null)
   const [updateBusy, setUpdateBusy] = useState(false)
@@ -228,6 +288,11 @@ export default function App(): React.JSX.Element {
   const [appVersion, setAppVersion] = useState('—')
   const [serverOnline, setServerOnline] = useState(false)
   const [modelSheet, setModelSheet] = useState(false)
+  const [templatesOpen, setTemplatesOpen] = useState(false)
+  const [goUsage, setGoUsage] = useState<Record<string, UsageMeter> | null>(null)
+  const [goUsageBusy, setGoUsageBusy] = useState(false)
+  const [recording, setRecording] = useState(false)
+  const [voiceBusy, setVoiceBusy] = useState(false)
   const [qwenDevice, setQwenDevice] = useState<QwenDevice | null>(null)
   const [qwenBusy, setQwenBusy] = useState(false)
   const [qwenMessage, setQwenMessage] = useState('')
@@ -273,6 +338,33 @@ export default function App(): React.JSX.Element {
     []
   )
 
+  const activatePreset = useCallback(
+    (presetId: string, preferredModel?: string): void => {
+      const target = presetById(presetId)
+      const profiles: Record<string, ProviderProfile> = {
+        ...(config.profiles ?? {}),
+        [config.presetId]: {
+          baseUrl: config.baseUrl,
+          apiKey: config.apiKey,
+          model: config.model,
+          oauthRefreshToken: config.oauthRefreshToken,
+          oauthExpiresAt: config.oauthExpiresAt
+        }
+      }
+      const saved = profiles[presetId]
+      updateConfig({
+        profiles,
+        presetId: target.id,
+        baseUrl: saved?.baseUrl || target.baseUrl,
+        apiKey: saved?.apiKey ?? '',
+        model: preferredModel ?? saved?.model ?? target.models[0] ?? config.model,
+        oauthRefreshToken: saved?.oauthRefreshToken,
+        oauthExpiresAt: saved?.oauthExpiresAt
+      })
+    },
+    [config, updateConfig]
+  )
+
   const openModelSheet = useCallback((): void => {
     setPickerPreset(config.presetId)
     setModelQuery('')
@@ -283,16 +375,7 @@ export default function App(): React.JSX.Element {
   const applyModel = useCallback(
     (presetId: string, model: string): void => {
       const target = presetById(presetId)
-      updateConfig({
-        presetId: target.id,
-        baseUrl: target.baseUrl,
-        model,
-        ...(target.id === 'qwen-oauth'
-          ? config.oauthRefreshToken
-            ? {}
-            : { apiKey: '', oauthExpiresAt: undefined }
-          : { oauthRefreshToken: undefined, oauthExpiresAt: undefined })
-      })
+      activatePreset(target.id, model)
       setRecentModels((previous) => {
         const next = [{ presetId: target.id, model }, ...previous.filter(
           (item) => !(item.presetId === target.id && item.model === model)
@@ -304,7 +387,7 @@ export default function App(): React.JSX.Element {
       setModelQuery('')
       setCustomModel('')
     },
-    [config, updateConfig]
+    [activatePreset]
   )
 
   const startQwenSignIn = useCallback(async (): Promise<void> => {
@@ -339,6 +422,20 @@ export default function App(): React.JSX.Element {
       setQwenBusy(false)
     }
   }, [qwenBusy, updateConfig])
+
+  const refreshGoUsage = useCallback(async (): Promise<void> => {
+    if (!config.apiKey.trim()) return
+    setGoUsageBusy(true)
+    try {
+      const usage = await getOpencodeUsage(config)
+      setGoUsage(usage)
+      if (!usage) setError('Не удалось получить лимиты OpenCode Go')
+    } catch (issue) {
+      setError(issue instanceof Error ? issue.message : String(issue))
+    } finally {
+      setGoUsageBusy(false)
+    }
+  }, [config])
 
   const cancelQwenSignIn = useCallback((): void => {
     qwenAbortRef.current?.abort()
@@ -480,11 +577,18 @@ export default function App(): React.JSX.Element {
       : null
   const chats = useMemo(() => {
     if (useCompanion) return companionChats
-    return localChats
-      .filter((chat) => chat.messages.length)
-      .map(toMeta)
-      .sort((a, b) => b.updatedAt - a.updatedAt)
-  }, [config.mode, companionChats, localChats])
+    return localChats.filter((chat) => chat.messages.length).map(toMeta)
+  }, [useCompanion, companionChats, localChats])
+  const visibleChats = useMemo(() => {
+    const query = chatQuery.trim().toLowerCase()
+    const list = [...chats].sort((a, b) => {
+      const pinned = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))
+      return pinned || b.updatedAt - a.updatedAt
+    })
+    return query
+      ? list.filter((chat) => (chat.title || '').toLowerCase().includes(query))
+      : list
+  }, [chats, chatQuery])
 
   const persistLocal = (conversation: Conversation): void => {
     setLocalChats((previous) => {
@@ -548,6 +652,39 @@ export default function App(): React.JSX.Element {
     if (current?.id === id) setCurrent(newConversation())
   }
 
+  const togglePin = (id: string): void => {
+    if (useCompanion) return
+    setLocalChats((previous) => {
+      const next = previous.map((chat) =>
+        chat.id === id ? { ...chat, pinned: !chat.pinned, updatedAt: Date.now() } : chat
+      )
+      saveLocalConversations(next)
+      return next
+    })
+    setCurrent((previous) =>
+      previous && previous.id === id
+        ? { ...previous, pinned: !previous.pinned, updatedAt: Date.now() }
+        : previous
+    )
+    void mqttRef.current?.publish(true)
+  }
+
+  const renameChat = (id: string, title: string): void => {
+    const value = title.trim()
+    if (!value) return
+    setLocalChats((previous) => {
+      const next = previous.map((chat) =>
+        chat.id === id ? { ...chat, title: value, updatedAt: Date.now() } : chat
+      )
+      saveLocalConversations(next)
+      return next
+    })
+    setCurrent((previous) =>
+      previous && previous.id === id ? { ...previous, title: value, updatedAt: Date.now() } : previous
+    )
+    void mqttRef.current?.publish(true)
+  }
+
   const addFiles = useCallback(
     async (files: FileList | null): Promise<void> => {
       if (!files?.length) return
@@ -571,6 +708,16 @@ export default function App(): React.JSX.Element {
               mediaType: 'image/jpeg',
               dataUrl
             })
+          } else if (isOfficeFile(file.name)) {
+            const value = await extractFileText(file)
+            if (!value.trim()) {
+              throw new Error(
+                config.locale === 'en'
+                  ? `${file.name}: no readable text found`
+                  : `${file.name}: не удалось извлечь текст`
+              )
+            }
+            accepted.push({ id: makeId(), kind: 'text', name: file.name, text: value })
           } else if (
             /\.(txt|md|markdown|csv|json|html|xml|ya?ml|log|ini|ts|tsx|js|jsx|py|java|kt|css|sql)$/i.test(
               file.name
@@ -597,6 +744,57 @@ export default function App(): React.JSX.Element {
     },
     [config.locale, useCompanion]
   )
+
+  const toggleVoice = async (): Promise<void> => {
+    if (!voiceSupported()) {
+      setError(
+        config.locale === 'en'
+          ? 'Voice input works in the Android app'
+          : 'Голосовой ввод работает в Android-приложении'
+      )
+      return
+    }
+    if (voiceBusy) return
+    if (!recording) {
+      try {
+        await startVoiceRecording()
+        setRecording(true)
+        setError('')
+      } catch (issue) {
+        setError(issue instanceof Error ? issue.message : String(issue))
+      }
+      return
+    }
+    setRecording(false)
+    setVoiceBusy(true)
+    try {
+      const { path } = await stopVoiceRecording()
+      const apiKey = config.voiceKey.trim() || config.apiKey.trim()
+      if (!apiKey) {
+        throw new Error(
+          config.locale === 'en'
+            ? 'Add a speech-to-text API key in Settings → Behavior'
+            : 'Укажите ключ распознавания речи в «Настройки → Поведение»'
+        )
+      }
+      const transcribed = await transcribeVoice({
+        url: config.voiceUrl,
+        apiKey,
+        model: config.voiceModel,
+        language: config.voiceLanguage,
+        path
+      })
+      if (transcribed) {
+        setText((previous) => (previous ? `${previous} ${transcribed}` : transcribed))
+      } else {
+        setError(config.locale === 'en' ? 'No speech recognized' : 'Речь не распознана')
+      }
+    } catch (issue) {
+      setError(issue instanceof Error ? issue.message : String(issue))
+    } finally {
+      setVoiceBusy(false)
+    }
+  }
 
   const send = async (): Promise<void> => {
     const value = text.trim()
@@ -1115,10 +1313,20 @@ export default function App(): React.JSX.Element {
                     </div>
                   </div>
                 )}
-                <button type="button" className="ghost model-switch" onClick={openModelSheet}>
-                  <SlidersHorizontal size={14} />
-                  {config.locale === 'en' ? 'Switch model' : 'Сменить модель'}
-                </button>
+                <div className="empty-actions">
+                  <button type="button" className="ghost model-switch" onClick={openModelSheet}>
+                    <SlidersHorizontal size={14} />
+                    {config.locale === 'en' ? 'Switch model' : 'Сменить модель'}
+                  </button>
+                  <button
+                    type="button"
+                    className="ghost model-switch"
+                    onClick={() => setTemplatesOpen(true)}
+                  >
+                    <LayoutTemplate size={14} />
+                    {config.locale === 'en' ? 'Templates' : 'Шаблоны'}
+                  </button>
+                </div>
               </div>
             ) : (
               messages.map((message) => (
@@ -1236,12 +1444,27 @@ export default function App(): React.JSX.Element {
                 type="file"
                 hidden
                 multiple
-                accept="image/*,.txt,.md,.markdown,.csv,.json,.html,.xml,.yml,.yaml,.log,.ini,.ts,.tsx,.js,.jsx,.py,.java,.kt,.css,.sql"
+                accept="image/*,.pdf,.docx,.xlsx,.pptx,.txt,.md,.markdown,.csv,.json,.html,.xml,.yml,.yaml,.log,.ini,.ts,.tsx,.js,.jsx,.py,.java,.kt,.css,.sql"
                 onChange={(event) => {
                   void addFiles(event.target.files)
                   event.currentTarget.value = ''
                 }}
               />
+              <button
+                type="button"
+                className={`attach mic ${recording ? 'recording' : ''}`}
+                disabled={voiceBusy}
+                onClick={() => void toggleVoice()}
+                title={recording ? 'Stop' : 'Voice'}
+              >
+                {voiceBusy ? (
+                  <Loader2 size={16} className="spin" />
+                ) : recording ? (
+                  <Square size={15} fill="currentColor" />
+                ) : (
+                  <Mic size={17} />
+                )}
+              </button>
               <textarea
                 ref={textareaRef}
                 rows={1}
@@ -1397,57 +1620,6 @@ export default function App(): React.JSX.Element {
               ) : null}
             </div>
 
-            <div className="field">
-              <label>{config.locale === 'en' ? 'Behavior' : 'Поведение'}</label>
-              <div className="sync-buttons">
-                <button
-                  type="button"
-                  className={config.insultGuard ? 'primary compact' : 'ghost'}
-                  onClick={() => updateConfig({ insultGuard: true })}
-                >
-                  {config.locale === 'en' ? 'Insult guard on' : 'Защита включена'}
-                </button>
-                <button
-                  type="button"
-                  className={!config.insultGuard ? 'primary compact' : 'ghost'}
-                  onClick={() => updateConfig({ insultGuard: false })}
-                >
-                  {config.locale === 'en' ? 'Off' : 'Выключена'}
-                </button>
-              </div>
-              <span className="hint">
-                {config.locale === 'en'
-                  ? 'If the user insults the assistant, the chat is blocked immediately and forever. You can turn the guard itself off, but a blocked chat cannot be restored. Turning the guard off is not recommended.'
-                  : 'Если пользователь оскорбляет помощника, чат блокируется сразу и навсегда. Можно отключить саму защиту, но заблокированный чат восстановить нельзя. Отключать защиту не рекомендуется.'}
-              </span>
-            </div>
-            <div className="field">
-              <label>{config.locale === 'en' ? 'System prompt' : 'Системный промпт'}</label>
-              <textarea
-                rows={3}
-                value={config.systemPrompt}
-                placeholder={
-                  config.locale === 'en'
-                    ? 'Optional: how the assistant should behave'
-                    : 'Необязательно: как помощник должен себя вести'
-                }
-                onChange={(event) => updateConfig({ systemPrompt: event.target.value })}
-              />
-            </div>
-            <div className="field">
-              <label>{config.locale === 'en' ? 'Temperature' : 'Температура'}</label>
-              <input
-                type="range"
-                min={0}
-                max={2}
-                step={0.1}
-                value={config.temperature}
-                onChange={(event) =>
-                  updateConfig({ temperature: Number(event.target.value) || 0 })
-                }
-              />
-              <span className="hint">{config.temperature.toFixed(1)}</span>
-            </div>
             <div className="settings-divider" />
 
             <>
@@ -1455,19 +1627,7 @@ export default function App(): React.JSX.Element {
                   <label>{t.provider}</label>
                   <select
                     value={config.presetId}
-                    onChange={(event) => {
-                      const next = presetById(event.target.value)
-                      updateConfig({
-                        presetId: next.id,
-                        baseUrl: next.baseUrl,
-                        model: next.models[0] ?? config.model,
-                        ...(next.id === 'qwen-oauth'
-                          ? config.oauthRefreshToken
-                            ? {}
-                            : { apiKey: '', oauthExpiresAt: undefined }
-                          : { oauthRefreshToken: undefined, oauthExpiresAt: undefined })
-                      })
-                    }}
+                    onChange={(event) => activatePreset(event.target.value)}
                   >
                     {PRESETS.map((item) => (
                       <option key={item.id} value={item.id}>
@@ -1579,7 +1739,154 @@ export default function App(): React.JSX.Element {
                     )}
                   </div>
                 ) : null}
-                <div className="settings-divider" />
+                {preset.id === 'opencode-go' ? (
+                  <div className="field">
+                    <label>
+                      {config.locale === 'en' ? 'OpenCode Go limits' : 'Лимиты OpenCode Go'}
+                    </label>
+                    <div className="sync-buttons">
+                      <button
+                        type="button"
+                        className="ghost"
+                        disabled={!config.apiKey.trim() || goUsageBusy}
+                        onClick={() => void refreshGoUsage()}
+                      >
+                        {goUsageBusy ? (
+                          <Loader2 size={15} className="spin" />
+                        ) : (
+                          <RefreshCw size={15} />
+                        )}
+                        {config.locale === 'en' ? 'Check' : 'Проверить'}
+                      </button>
+                    </div>
+                    {goUsage ? (
+                      <div className="usage-list">
+                        {(['rolling', 'weekly', 'monthly'] as const).map((key) => {
+                          const meter = goUsage[key]
+                          if (!meter) return null
+                          const label =
+                            key === 'rolling'
+                              ? config.locale === 'en'
+                                ? '5 hours'
+                                : '5 часов'
+                              : key === 'weekly'
+                                ? config.locale === 'en'
+                                  ? 'Week'
+                                  : 'Неделя'
+                                : config.locale === 'en'
+                                  ? 'Month'
+                                  : 'Месяц'
+                          return (
+                            <div className="usage-row" key={key}>
+                              <span>{label}</span>
+                              <div className="usage-bar">
+                                <span
+                                  style={{
+                                    width: `${Math.max(0, Math.min(100, meter.percent))}%`
+                                  }}
+                                />
+                              </div>
+                              <strong>{Math.round(meter.percent)}%</strong>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    ) : (
+                      <span className="hint">
+                        {config.locale === 'en'
+                          ? 'Shows how much of the Go allowance is used.'
+                          : 'Показывает, сколько лимита Go израсходовано.'}
+                      </span>
+                    )}
+                  </div>
+                ) : null}
+                <div className="field">
+              <label>{config.locale === 'en' ? 'Behavior' : 'Поведение'}</label>
+              <div className="sync-buttons">
+                <button
+                  type="button"
+                  className={config.insultGuard ? 'primary compact' : 'ghost'}
+                  onClick={() => updateConfig({ insultGuard: true })}
+                >
+                  {config.locale === 'en' ? 'Insult guard on' : 'Защита включена'}
+                </button>
+                <button
+                  type="button"
+                  className={!config.insultGuard ? 'primary compact' : 'ghost'}
+                  onClick={() => updateConfig({ insultGuard: false })}
+                >
+                  {config.locale === 'en' ? 'Off' : 'Выключена'}
+                </button>
+              </div>
+              <span className="hint">
+                {config.locale === 'en'
+                  ? 'If the user insults the assistant, the chat is blocked immediately and forever. You can turn the guard itself off, but a blocked chat cannot be restored. Turning the guard off is not recommended.'
+                  : 'Если пользователь оскорбляет помощника, чат блокируется сразу и навсегда. Можно отключить саму защиту, но заблокированный чат восстановить нельзя. Отключать защиту не рекомендуется.'}
+              </span>
+            </div>
+            <div className="field">
+              <label>{config.locale === 'en' ? 'System prompt' : 'Системный промпт'}</label>
+              <textarea
+                rows={3}
+                value={config.systemPrompt}
+                placeholder={
+                  config.locale === 'en'
+                    ? 'Optional: how the assistant should behave'
+                    : 'Необязательно: как помощник должен себя вести'
+                }
+                onChange={(event) => updateConfig({ systemPrompt: event.target.value })}
+              />
+            </div>
+            <div className="field">
+              <label>{config.locale === 'en' ? 'Temperature' : 'Температура'}</label>
+              <input
+                type="range"
+                min={0}
+                max={2}
+                step={0.1}
+                value={config.temperature}
+                onChange={(event) =>
+                  updateConfig({ temperature: Number(event.target.value) || 0 })
+                }
+              />
+              <span className="hint">{config.temperature.toFixed(1)}</span>
+            </div>
+            <div className="field">
+              <label>{config.locale === 'en' ? 'Speech to text' : 'Распознавание речи'}</label>
+              <span className="hint">
+                {config.locale === 'en'
+                  ? 'Whisper-compatible API for the microphone button.'
+                  : 'Whisper-совместимый API для кнопки микрофона.'}
+              </span>
+              <input
+                type="url"
+                value={config.voiceUrl}
+                placeholder="https://api.openai.com/v1"
+                onChange={(event) => updateConfig({ voiceUrl: event.target.value })}
+              />
+              <input
+                type="password"
+                value={config.voiceKey}
+                placeholder={config.locale === 'en' ? 'Speech API key' : 'Ключ API речи'}
+                autoComplete="off"
+                onChange={(event) => updateConfig({ voiceKey: event.target.value })}
+              />
+              <input
+                type="text"
+                value={config.voiceModel}
+                placeholder="whisper-1"
+                onChange={(event) => updateConfig({ voiceModel: event.target.value })}
+              />
+              <select
+                value={config.voiceLanguage}
+                onChange={(event) => updateConfig({ voiceLanguage: event.target.value })}
+              >
+                <option value="auto">{config.locale === 'en' ? 'Auto language' : 'Авто'}</option>
+                <option value="ru">Русский</option>
+                <option value="en">English</option>
+              </select>
+            </div>
+            <div className="settings-divider" />
                 {config.token ? (
                   <div className="connected-card">
                     <Wifi size={20} />
@@ -1643,20 +1950,51 @@ export default function App(): React.JSX.Element {
             </button>
           </div>
           <div className="panel-body chat-list">
+            <div className="chat-search">
+              <Search size={16} />
+              <input
+                value={chatQuery}
+                onChange={(event) => setChatQuery(event.target.value)}
+                placeholder={config.locale === 'en' ? 'Search chats…' : 'Поиск чатов…'}
+              />
+            </div>
             <button type="button" className="new-chat" onClick={() => void startNewChat()}>
               <MessageSquarePlus size={18} /> {t.newChat}
             </button>
-            {chats.length ? (
-              chats.map((chat) => (
+            {visibleChats.length ? (
+              visibleChats.map((chat) => (
                 <div key={chat.id} className={`chat-item ${current?.id === chat.id ? 'active' : ''}`}>
                   <button type="button" onClick={() => void selectChat(chat.id)}>
-                    <span>{chat.title || t.newChat}</span>
+                    <span>
+                      {chat.pinned ? <Pin size={12} className="pin-mark" /> : null}
+                      {chat.title || t.newChat}
+                    </span>
                     <small>
                       {new Date(chat.updatedAt).toLocaleDateString(
                         config.locale === 'en' ? 'en-US' : 'ru-RU'
                       )}
                     </small>
                   </button>
+                  {!useCompanion ? (
+                    <>
+                      <button
+                        type="button"
+                        className="chat-delete"
+                        onClick={() => togglePin(chat.id)}
+                        title={config.locale === 'en' ? 'Pin' : 'Закрепить'}
+                      >
+                        <Pin size={15} />
+                      </button>
+                      <button
+                        type="button"
+                        className="chat-delete"
+                        onClick={() => setRenaming({ id: chat.id, title: chat.title })}
+                        title={config.locale === 'en' ? 'Rename' : 'Переименовать'}
+                      >
+                        <Pencil size={15} />
+                      </button>
+                    </>
+                  ) : null}
                   <button
                     type="button"
                     className="chat-delete"
@@ -1667,7 +2005,13 @@ export default function App(): React.JSX.Element {
                 </div>
               ))
             ) : (
-              <div className="no-chats">{t.noChats}</div>
+              <div className="no-chats">
+                {chatQuery
+                  ? config.locale === 'en'
+                    ? 'Nothing found'
+                    : 'Ничего не найдено'
+                  : t.noChats}
+              </div>
             )}
           </div>
         </section>
@@ -1862,6 +2206,74 @@ export default function App(): React.JSX.Element {
             >
               {config.locale === 'en' ? 'Merge all chats' : 'Объединить все чаты'}
             </button>
+          </div>
+        </div>
+      ) : null}
+
+      {templatesOpen ? (
+        <div className="sheet-backdrop" onClick={() => setTemplatesOpen(false)}>
+          <div className="model-sheet" onClick={(event) => event.stopPropagation()}>
+            <div className="sheet-grip" />
+            <div className="sheet-head">
+              <strong>{config.locale === 'en' ? 'Templates' : 'Шаблоны'}</strong>
+            </div>
+            <div className="model-scroll">
+              {TEMPLATES.map((template) => (
+                <button
+                  key={template.title}
+                  type="button"
+                  className="model-row"
+                  onClick={() => {
+                    const value = config.locale === 'en' ? template.en : template.ru
+                    setText(value)
+                    setTemplatesOpen(false)
+                    setScreen('chat')
+                    window.setTimeout(() => textareaRef.current?.focus(), 100)
+                  }}
+                >
+                  <span className="model-name">
+                    {config.locale === 'en' ? template.en : template.ru}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {renaming ? (
+        <div className="sheet-backdrop" onClick={() => setRenaming(null)}>
+          <div className="model-sheet" onClick={(event) => event.stopPropagation()}>
+            <div className="sheet-grip" />
+            <div className="sheet-head">
+              <strong>{config.locale === 'en' ? 'Rename chat' : 'Переименовать чат'}</strong>
+            </div>
+            <input
+              className="rename-input"
+              autoFocus
+              value={renaming.title}
+              onChange={(event) =>
+                setRenaming((previous) =>
+                  previous ? { ...previous, title: event.target.value } : previous
+                )
+              }
+            />
+            <div className="sync-buttons">
+              <button type="button" className="ghost" onClick={() => setRenaming(null)}>
+                {config.locale === 'en' ? 'Cancel' : 'Отмена'}
+              </button>
+              <button
+                type="button"
+                className="primary compact"
+                disabled={!renaming.title.trim()}
+                onClick={() => {
+                  renameChat(renaming.id, renaming.title)
+                  setRenaming(null)
+                }}
+              >
+                {config.locale === 'en' ? 'Save' : 'Сохранить'}
+              </button>
+            </div>
           </div>
         </div>
       ) : null}

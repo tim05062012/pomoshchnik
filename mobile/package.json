@@ -1,7 +1,7 @@
 {
   "name": "assistant-mobile",
   "private": true,
-  "version": "0.5.7",
+  "version": "0.5.8",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -14,9 +14,11 @@
     "@capacitor/android": "7.6.11",
     "@capacitor/core": "7.6.11",
     "dompurify": "^3.5.0",
+    "jszip": "^3.10.2",
     "lucide-react": "^1.88.0",
     "marked": "^18.4.0",
     "mqtt": "^5.17.0",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

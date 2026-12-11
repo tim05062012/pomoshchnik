@@ -64,6 +64,10 @@ const api = {
     ipcRenderer.invoke('settings:testProvider', provider, locale),
   listModels: (provider: ProviderSettings, locale: 'ru' | 'en' = 'ru'): Promise<string[]> =>
     ipcRenderer.invoke('settings:listModels', provider, locale),
+  getOpencodeUsage: (
+    provider: ProviderSettings
+  ): Promise<Record<string, { percent: number; status: string; resetsAt?: string }> | null> =>
+    ipcRenderer.invoke('settings:opencodeUsage', provider),
   listModelDetails: (
     provider: ProviderSettings,
     locale: 'ru' | 'en' = 'ru'

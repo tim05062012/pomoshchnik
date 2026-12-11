@@ -81,6 +81,31 @@ export async function createProviderClient(
   })
 }
 
+export interface UsageMeter {
+  percent: number
+  status: string
+  resetsAt?: string
+}
+
+export async function getOpencodeUsage(
+  provider: ProviderSettings
+): Promise<Record<string, UsageMeter> | null> {
+  const base = normalizeBaseUrl(provider.baseUrl)
+  const root = base.replace(/\/openai\/v1$/, '').replace(/\/v1$/, '')
+  const token = provider.authMethod === 'oauth' ? provider.oauth?.accessToken : provider.apiKey
+  if (!token) return null
+  const response = await fetch(`${root}/v1/usage`, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(providerHeaders(provider.presetId) ?? {})
+    },
+    signal: AbortSignal.timeout(20_000)
+  })
+  if (!response.ok) return null
+  const data = (await response.json()) as { usage?: Record<string, UsageMeter> }
+  return data.usage ?? null
+}
+
 export async function testProvider(
   provider: ProviderSettings,
   locale: Locale = 'ru'

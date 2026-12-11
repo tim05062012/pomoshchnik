@@ -41,6 +41,11 @@ export function ProviderFields({ value, onChange, compact }: Props): React.JSX.E
   const [oauthPending, setOauthPending] = useState<OAuthStartResult | null>(null)
   const [oauthCode, setOauthCode] = useState('')
   const [oauthError, setOauthError] = useState('')
+  const [usage, setUsage] = useState<Record<
+    string,
+    { percent: number; status: string; resetsAt?: string }
+  > | null>(null)
+  const [usageBusy, setUsageBusy] = useState(false)
 
   const preset = getProviderPreset(value.presetId)
   const suggestedModels = models.length ? models.map((model) => model.id) : preset.models
@@ -108,6 +113,20 @@ export function ProviderFields({ value, onChange, compact }: Props): React.JSX.E
       setLocalError(errorText(error))
     } finally {
       setLoadingModels(false)
+    }
+  }
+
+  const loadUsage = async (): Promise<void> => {
+    setUsageBusy(true)
+    setLocalError('')
+    try {
+      const result = await window.api.getOpencodeUsage(value)
+      setUsage(result)
+      if (!result) setLocalError(t('Не удалось получить лимиты OpenCode Go'))
+    } catch (error) {
+      setLocalError(errorText(error))
+    } finally {
+      setUsageBusy(false)
     }
   }
 
@@ -404,6 +423,51 @@ export function ProviderFields({ value, onChange, compact }: Props): React.JSX.E
               </button>
             ) : null}
           </label>
+          {preset.id === 'opencode-go' ? (
+            <div className="field">
+              <span className="field-label">{t('Лимиты OpenCode Go')}</span>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={!value.apiKey.trim() || usageBusy}
+                onClick={() => void loadUsage()}
+              >
+                {usageBusy ? (
+                  <Loader2 size={15} className="spin" />
+                ) : (
+                  <RefreshCw size={15} />
+                )}
+                {t('Проверить лимиты')}
+              </button>
+              {usage ? (
+                <div className="usage-list">
+                  {(['rolling', 'weekly', 'monthly'] as const).map((key) => {
+                    const meter = usage[key]
+                    if (!meter) return null
+                    const label =
+                      key === 'rolling'
+                        ? t('5 часов')
+                        : key === 'weekly'
+                          ? t('Неделя')
+                          : t('Месяц')
+                    return (
+                      <div className="usage-row" key={key}>
+                        <span>{label}</span>
+                        <div className="usage-bar">
+                          <span
+                            style={{
+                              width: `${Math.max(0, Math.min(100, meter.percent))}%`
+                            }}
+                          />
+                        </div>
+                        <strong>{Math.round(meter.percent)}%</strong>
+                      </div>
+                    )
+                  })}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </>
       )}
 

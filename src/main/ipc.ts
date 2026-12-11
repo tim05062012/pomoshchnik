@@ -45,7 +45,13 @@ import {
 } from './mqtt-sync'
 import { mcpManager, testMcpServer } from './mcp'
 import { pluginManager } from './plugins/manager'
-import { getModelInfo, listModelDetails, listModels, testProvider } from './provider-client'
+import {
+  getModelInfo,
+  getOpencodeUsage,
+  listModelDetails,
+  listModels,
+  testProvider
+} from './provider-client'
 import { checkForUpdates, getUpdateStatus, installUpdate } from './updater'
 import { completeOAuth, cancelOAuth, setOAuthStatusListener, startOAuth } from './oauth'
 import {
@@ -212,6 +218,9 @@ export function registerIpc(): void {
   )
 
   ipcMain.handle('settings:modelInfo', () => getModelInfo(getSettings().provider))
+  ipcMain.handle('settings:opencodeUsage', (_event, provider: ProviderSettings) =>
+    getOpencodeUsage(provider)
+  )
 
   ipcMain.handle('sync:status', () =>
     getSettings().sync.mode === 'mqtt' ? getMqttStatus() : getSyncStatus()

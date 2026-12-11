@@ -664,6 +664,14 @@ const EN: Record<string, string> = {
   'Блокировка необратима. Единственный способ — заранее выключить защиту, тогда помощник не сможет блокировать чаты.':
     'The block is irreversible. The only option is to turn the guard off in advance so the assistant cannot block chats.',
   'Устройства нашли друг друга': 'Devices found each other',
+  'Поиск модели…': 'Search models…',
+  'Лимиты OpenCode Go': 'OpenCode Go limits',
+  'Проверить лимиты': 'Check limits',
+  'Не удалось получить лимиты OpenCode Go': 'Could not load OpenCode Go limits',
+  '5 часов': '5 hours',
+  'Неделя': 'Week',
+  'Месяц': 'Month',
+  'Сейчас': 'Current',
   'Выберите, с какого устройства взять чаты и настройки. После выбора все устройства синхронизируются, а это окно исчезнет.':
     'Choose which device to take chats and settings from. After the choice all devices sync and this window closes.',
   'Это устройство': 'This device',

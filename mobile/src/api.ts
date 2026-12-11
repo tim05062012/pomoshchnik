@@ -43,6 +43,14 @@ export interface Conversation extends ConversationMeta {
   messages: ChatMessage[]
 }
 
+export interface ProviderProfile {
+  baseUrl: string
+  apiKey: string
+  model: string
+  oauthRefreshToken?: string
+  oauthExpiresAt?: number
+}
+
 export interface Config {
   mode: 'standalone' | 'companion'
   presetId: string
@@ -65,10 +73,15 @@ export interface Config {
   knownDevices: string[]
   lastDecisionAt: number
   mqttUpdatedAt: number
+  profiles: Record<string, ProviderProfile>
   oauthRefreshToken?: string
   oauthExpiresAt?: number
   systemPrompt: string
   temperature: number
+  voiceUrl: string
+  voiceKey: string
+  voiceModel: string
+  voiceLanguage: string
   insultGuard: boolean
   blockMinutes: number
 }
@@ -786,6 +799,25 @@ export async function pairCompanion(
   }
 }
 
+export interface UsageMeter {
+  percent: number
+  status: string
+  resetsAt?: string
+}
+
+export async function getOpencodeUsage(
+  config: Config
+): Promise<Record<string, UsageMeter> | null> {
+  const base = normalizeUrl(config.baseUrl || presetById(config.presetId).baseUrl)
+  const root = base.replace(/\/openai\/v1$/, '').replace(/\/v1$/, '')
+  const response = await requestJson(`${root}/v1/usage`, {
+    headers: { Authorization: `Bearer ${config.apiKey}`, ...providerHeaders(config) }
+  })
+  if (!response.ok) return null
+  const usage = (response.data as any)?.usage
+  return usage && typeof usage === 'object' ? usage : null
+}
+
 export async function companionAlive(config: Config): Promise<boolean> {
   const base = normalizeUrl(config.serverUrl)
   if (!base) return false
@@ -918,7 +950,8 @@ export function loadConfig(fallbackLocale: 'ru' | 'en'): Config {
       model: typeof raw?.model === 'string' && raw.model ? raw.model : PRESETS[0].models[0],
       serverUrl: typeof raw?.serverUrl === 'string' ? raw.serverUrl : '',
       token: typeof raw?.token === 'string' ? raw.token : '',
-      locale: raw?.locale === 'en' ? 'en' : fallbackLocale,
+      locale:
+        raw?.locale === 'ru' || raw?.locale === 'en' ? raw.locale : fallbackLocale,
       syncServerUrl: typeof raw?.syncServerUrl === 'string' ? raw.syncServerUrl : '',
       syncEmail: typeof raw?.syncEmail === 'string' ? raw.syncEmail : '',
       syncPassword: typeof raw?.syncPassword === 'string' ? raw.syncPassword : '',
@@ -941,6 +974,10 @@ export function loadConfig(fallbackLocale: 'ru' | 'en'): Config {
         typeof raw?.lastDecisionAt === 'number' ? raw.lastDecisionAt : 0,
       mqttUpdatedAt:
         typeof raw?.mqttUpdatedAt === 'number' ? raw.mqttUpdatedAt : 0,
+      profiles:
+        raw?.profiles && typeof raw.profiles === 'object'
+          ? (raw.profiles as Record<string, ProviderProfile>)
+          : {},
       oauthRefreshToken:
         typeof raw?.oauthRefreshToken === 'string' ? raw.oauthRefreshToken : undefined,
       oauthExpiresAt: typeof raw?.oauthExpiresAt === 'number' ? raw.oauthExpiresAt : undefined,
@@ -949,6 +986,17 @@ export function loadConfig(fallbackLocale: 'ru' | 'en'): Config {
         typeof raw?.temperature === 'number' && raw.temperature >= 0 && raw.temperature <= 2
           ? raw.temperature
           : 0.4,
+      voiceUrl:
+        typeof raw?.voiceUrl === 'string' && raw.voiceUrl
+          ? raw.voiceUrl
+          : 'https://api.openai.com/v1',
+      voiceKey: typeof raw?.voiceKey === 'string' ? raw.voiceKey : '',
+      voiceModel:
+        typeof raw?.voiceModel === 'string' && raw.voiceModel ? raw.voiceModel : 'whisper-1',
+      voiceLanguage:
+        typeof raw?.voiceLanguage === 'string' && raw.voiceLanguage
+          ? raw.voiceLanguage
+          : 'auto',
       insultGuard: raw?.insultGuard !== false,
       blockMinutes:
         typeof raw?.blockMinutes === 'number' &&
@@ -980,8 +1028,13 @@ export function loadConfig(fallbackLocale: 'ru' | 'en'): Config {
       knownDevices: [],
       lastDecisionAt: 0,
       mqttUpdatedAt: 0,
+      profiles: {},
       systemPrompt: '',
       temperature: 0.4,
+      voiceUrl: 'https://api.openai.com/v1',
+      voiceKey: '',
+      voiceModel: 'whisper-1',
+      voiceLanguage: 'auto',
       insultGuard: true,
       blockMinutes: 10
     }

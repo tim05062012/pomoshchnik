@@ -32,6 +32,7 @@ import { I18nProvider } from './i18n'
 import { Logo } from './components/Logo'
 import { MeetingRecorder } from './components/MeetingRecorder'
 import { MessageBubble } from './components/MessageBubble'
+import { ModelSheet } from './components/ModelSheet'
 import { Onboarding } from './components/Onboarding'
 import { SettingsModal } from './components/SettingsModal'
 import { Sidebar } from './components/Sidebar'
@@ -73,6 +74,7 @@ export default function App(): React.JSX.Element {
   const [dismissedUpdate, setDismissedUpdate] = useState<string | null>(null)
   const [showOnboarding, setShowOnboarding] = useState(false)
   const [syncChoice, setSyncChoice] = useState<SyncChoiceState | null>(null)
+  const [showModels, setShowModels] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const [showTemplates, setShowTemplates] = useState(false)
   const [showFiles, setShowFiles] = useState(false)
@@ -731,7 +733,7 @@ export default function App(): React.JSX.Element {
               <h2>{currentMeta?.title ?? t('Новый чат')}</h2>
             </div>
             <div className="topbar-actions">
-              <button type="button" className="model-chip" onClick={() => setShowSettings(true)}>
+              <button type="button" className="model-chip" onClick={() => setShowModels(true)}>
                 <Sparkles size={15} />
                 <span>{settings?.provider.model || t('Модель не выбрана')}</span>
               </button>
@@ -874,6 +876,14 @@ export default function App(): React.JSX.Element {
 
         {showOnboarding && settings ? (
           <Onboarding settings={settings} onDone={handleOnboardingDone} />
+        ) : null}
+
+        {showModels && settings ? (
+          <ModelSheet
+            settings={settings}
+            onClose={() => setShowModels(false)}
+            onPicked={handleSettingsSaved}
+          />
         ) : null}
 
         {showSettings && settings ? (
