@@ -267,6 +267,17 @@ export function unblockConversation(id: string): ConversationMeta | null {
   return toMeta(conv)
 }
 
+/** Lifts every active block, e.g. when the insult guard is turned off. */
+export function clearAllBlocks(): void {
+  for (const meta of listConversations()) {
+    if (!meta.blockedUntil) continue
+    const conv = readConversation(meta.id)
+    if (!conv) continue
+    conv.blockedUntil = undefined
+    writeConversation(conv)
+  }
+}
+
 export function isConversationBlocked(id: string): number | null {
   const conv = readConversation(id)
   if (!conv?.blockedUntil || conv.blockedUntil <= Date.now()) return null

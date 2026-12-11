@@ -401,11 +401,20 @@ try {
   if (!blockedConversation.blockedUntil || blockedConversation.blockedUntil <= Date.now()) {
     throw new Error('Insult guard did not block the conversation')
   }
-  const unblocked = await page.evaluate(
-    (id) => window.api.unblockConversation(id),
+  await page.evaluate(() =>
+    window.api.saveSettings({ chat: { insultGuard: false, blockMinutes: 10 } })
+  )
+  const afterDisable = await page.evaluate(
+    (id) => window.api.getConversation(id),
     conversations[0].id
   )
-  if (unblocked?.blockedUntil) throw new Error('Conversation was not unblocked')
+  if (afterDisable?.blockedUntil) {
+    throw new Error('Turning the insult guard off did not clear the block')
+  }
+  await page.evaluate((id) => window.api.unblockConversation(id), conversations[0].id)
+  await page.evaluate(() =>
+    window.api.saveSettings({ chat: { insultGuard: true, blockMinutes: 10 } })
+  )
   console.log('insult guard OK')
 
   await page.evaluate(() =>

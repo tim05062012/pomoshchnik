@@ -8,10 +8,12 @@ import {
   Link2,
   Loader2,
   MessageSquarePlus,
+  Paperclip,
   Plug,
   RefreshCw,
   Search,
   Settings,
+  ShieldAlert,
   SlidersHorizontal,
   Square,
   Trash2,
@@ -19,8 +21,11 @@ import {
   X
 } from 'lucide-react'
 import {
+  type ChatAttachment,
   type ChatMessage,
   type Config,
+  type ImageAttachment,
+  type TextAttachment,
   type Conversation,
   type ConversationMeta,
   PRESETS,
@@ -38,8 +43,10 @@ import {
   saveConfig,
   saveLocalConversations,
   sendStandaloneStream,
-  streamCompanionChat
+  streamCompanionChat,
+  unblockCompanionConversation
 } from './api'
+import { insultBlockMessage, isInsult } from './moderation'
 import { MqttSync, buildAccountCode, buildDeviceId, type MqttStatus } from './mqttSync'
 import {
   checkForUpdate,
@@ -163,6 +170,31 @@ function toMeta(conversation: Conversation): ConversationMeta {
   }
 }
 
+async function shrinkImage(file: File): Promise<string> {
+  const url = URL.createObjectURL(file)
+  try {
+    const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const element = new Image()
+      element.onload = () => resolve(element)
+      element.onerror = () => reject(new Error('Не удалось прочитать изображение'))
+      element.src = url
+    })
+    const max = 1280
+    const scale = Math.min(1, max / Math.max(image.width, image.height))
+    const width = Math.max(1, Math.round(image.width * scale))
+    const height = Math.max(1, Math.round(image.height * scale))
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const context = canvas.getContext('2d')
+    if (!context) throw new Error('Canvas недоступен')
+    context.drawImage(image, 0, 0, width, height)
+    return canvas.toDataURL('image/jpeg', 0.72)
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
 export default function App(): React.JSX.Element {
   const [config, setConfig] = useState<Config>(() => loadConfig('en'))
   const t = T[config.locale]
@@ -171,6 +203,7 @@ export default function App(): React.JSX.Element {
   const [companionChats, setCompanionChats] = useState<ConversationMeta[]>([])
   const [current, setCurrent] = useState<Conversation | null>(null)
   const [text, setText] = useState('')
+  const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([])
   const [sending, setSending] = useState(false)
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
@@ -216,6 +249,7 @@ export default function App(): React.JSX.Element {
   const [settingsSaved, setSettingsSaved] = useState(false)
   const endRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
   const abortRef = useRef<AbortController | null>(null)
 
   const updateConfig = useCallback(
@@ -313,6 +347,11 @@ export default function App(): React.JSX.Element {
       try {
         const list = await listCompanionConversations(target)
         setCompanionChats(list)
+        setCurrent((previous) => {
+          if (!previous) return previous
+          const meta = list.find((item) => item.id === previous.id)
+          return meta ? { ...previous, blockedUntil: meta.blockedUntil } : previous
+        })
         return list
       } catch (issue) {
         setError(issue instanceof Error ? issue.message : String(issue))
@@ -410,6 +449,12 @@ export default function App(): React.JSX.Element {
   }, [current?.messages, status])
 
   const messages = current?.messages ?? []
+  const blockedUntil =
+    current?.blockedUntil &&
+    current.blockedUntil > Date.now() &&
+    (useCompanion || config.insultGuard)
+      ? current.blockedUntil
+      : null
   const chats = useMemo(() => {
     if (useCompanion) return companionChats
     return localChats
@@ -480,15 +525,134 @@ export default function App(): React.JSX.Element {
     if (current?.id === id) setCurrent(newConversation())
   }
 
+  const addFiles = useCallback(
+    async (files: FileList | null): Promise<void> => {
+      if (!files?.length) return
+      if (useCompanion) {
+        setError(
+          config.locale === 'en'
+            ? 'Attachments work while the phone answers directly. Disconnect from the PC or send files through it.'
+            : 'Вложения работают, когда телефон отвечает сам. Отключите ПК или отправляйте файлы через него.'
+        )
+        return
+      }
+      const accepted: ChatAttachment[] = []
+      for (const file of Array.from(files).slice(0, 6)) {
+        try {
+          if (file.type.startsWith('image/')) {
+            const dataUrl = await shrinkImage(file)
+            accepted.push({
+              id: makeId(),
+              kind: 'image',
+              name: file.name,
+              mediaType: 'image/jpeg',
+              dataUrl
+            })
+          } else if (
+            /\.(txt|md|markdown|csv|json|html|xml|ya?ml|log|ini|ts|tsx|js|jsx|py|java|kt|css|sql)$/i.test(
+              file.name
+            ) ||
+            file.type.startsWith('text/')
+          ) {
+            const value = (await file.text()).slice(0, 40_000)
+            accepted.push({ id: makeId(), kind: 'text', name: file.name, text: value })
+          } else {
+            setError(
+              config.locale === 'en'
+                ? `${file.name}: this format is not readable on the phone yet`
+                : `${file.name}: этот формат на телефоне пока не читается`
+            )
+          }
+        } catch (issue) {
+          setError(issue instanceof Error ? issue.message : String(issue))
+        }
+      }
+      if (accepted.length) {
+        setPendingAttachments((previous) => [...previous, ...accepted].slice(0, 6))
+        setError('')
+      }
+    },
+    [config.locale, useCompanion]
+  )
+
+  const unblockCurrent = async (): Promise<void> => {
+    if (!current) return
+    try {
+      if (useCompanion && companionChats.some((chat) => chat.id === current.id)) {
+        await unblockCompanionConversation(config, current.id)
+        setCurrent((previous) =>
+          previous ? { ...previous, blockedUntil: undefined } : previous
+        )
+        void refreshCompanionChats()
+      } else {
+        setCurrent((previous) =>
+          previous ? { ...previous, blockedUntil: undefined } : previous
+        )
+        setLocalChats((previous) => {
+          const next = previous.map((chat) =>
+            chat.id === current.id ? { ...chat, blockedUntil: undefined } : chat
+          )
+          saveLocalConversations(next)
+          return next
+        })
+      }
+      setError('')
+    } catch (issue) {
+      setError(issue instanceof Error ? issue.message : String(issue))
+    }
+  }
+
   const send = async (): Promise<void> => {
     const value = text.trim()
     if (!value || sending) return
     const base = current ?? newConversation()
+    if (blockedUntil) {
+      setError(
+        insultBlockMessage(
+          Math.max(1, Math.ceil((blockedUntil - Date.now()) / 60_000)),
+          config.locale
+        )
+      )
+      return
+    }
+    if (!useCompanion && config.insultGuard && isInsult(value)) {
+      const until = Date.now() + config.blockMinutes * 60_000
+      const blockedMessage = insultBlockMessage(config.blockMinutes, config.locale)
+      const offending: ChatMessage = {
+        id: makeId(),
+        role: 'user',
+        content: value,
+        createdAt: Date.now(),
+        attachments: pendingAttachments.length ? pendingAttachments : undefined
+      }
+      const refusal: ChatMessage = {
+        id: makeId(),
+        role: 'assistant',
+        content: blockedMessage,
+        createdAt: Date.now(),
+        error: blockedMessage
+      }
+      const blocked: Conversation = {
+        ...base,
+        title: base.messages.length ? base.title : value.slice(0, 60),
+        updatedAt: Date.now(),
+        messageCount: base.messages.length + 2,
+        blockedUntil: until,
+        messages: [...base.messages, offending, refusal]
+      }
+      setCurrent(blocked)
+      setText('')
+      setPendingAttachments([])
+      setError('')
+      persistLocal(blocked)
+      return
+    }
     const userMessage: ChatMessage = {
       id: makeId(),
       role: 'user',
       content: value,
-      createdAt: Date.now()
+      createdAt: Date.now(),
+      attachments: pendingAttachments.length ? pendingAttachments : undefined
     }
     const assistantId = makeId()
     const assistant: ChatMessage = {
@@ -506,6 +670,7 @@ export default function App(): React.JSX.Element {
     }
     setCurrent(withMessages)
     setText('')
+    setPendingAttachments([])
     setSending(true)
     setStatus(t.thinking)
     setError('')
@@ -582,6 +747,10 @@ export default function App(): React.JSX.Element {
                   }
                 })
               }
+            } else if (event.type === 'blocked' && event.until) {
+              setCurrent((previous) =>
+                previous ? { ...previous, blockedUntil: event.until } : previous
+              )
             } else if (event.type === 'aborted') {
               setStatus('')
             } else if (event.type === 'error' && event.message) {
@@ -890,6 +1059,29 @@ export default function App(): React.JSX.Element {
         </div>
       ) : null}
 
+      {blockedUntil ? (
+        <div className="block-banner">
+          <ShieldAlert size={18} />
+          <div>
+            <strong>
+              {config.locale === 'en' ? 'Chat blocked until ' : 'Чат заблокирован до '}
+              {new Date(blockedUntil).toLocaleTimeString(
+                config.locale === 'en' ? 'en-US' : 'ru-RU',
+                { hour: '2-digit', minute: '2-digit' }
+              )}
+            </strong>
+            <span>
+              {config.locale === 'en'
+                ? 'Insults are not allowed. You can lift the block.'
+                : 'Оскорбления запрещены. Блокировку можно снять.'}
+            </span>
+          </div>
+          <button type="button" className="ghost" onClick={() => void unblockCurrent()}>
+            {config.locale === 'en' ? 'Unblock' : 'Разблокировать'}
+          </button>
+        </div>
+      ) : null}
+
       {screen === 'chat' ? (
         <>
           <main className="messages">
@@ -944,7 +1136,35 @@ export default function App(): React.JSX.Element {
                         </div>
                       )
                     ) : (
-                      <div className="plain">{message.content}</div>
+                      <>
+                        {(message.attachments ?? []).some(
+                          (item): item is ImageAttachment => item.kind === 'image'
+                        ) ? (
+                          <div className="bubble-images">
+                            {(message.attachments ?? [])
+                              .filter((item): item is ImageAttachment => item.kind === 'image')
+                              .map((image) => (
+                                <img key={image.id} src={image.dataUrl} alt={image.name} />
+                              ))}
+                          </div>
+                        ) : null}
+                        {(message.attachments ?? []).some(
+                          (item): item is TextAttachment => item.kind === 'text'
+                        ) ? (
+                          <div className="bubble-files">
+                            {(message.attachments ?? [])
+                              .filter((item): item is TextAttachment => item.kind === 'text')
+                              .map((file) => (
+                                <span key={file.id}>
+                                  <Paperclip size={12} /> {file.name}
+                                </span>
+                              ))}
+                          </div>
+                        ) : null}
+                        {message.content ? (
+                          <div className="plain">{message.content}</div>
+                        ) : null}
+                      </>
                     )}
                   </div>
                 </div>
@@ -966,7 +1186,60 @@ export default function App(): React.JSX.Element {
                 {t.context}
               </div>
             ) : null}
+            {pendingAttachments.length ? (
+              <div className="pending-files">
+                {pendingAttachments.map((item) =>
+                  item.kind === 'image' ? (
+                    <div className="pending-thumb" key={item.id}>
+                      <img src={item.dataUrl} alt={item.name} />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPendingAttachments((previous) =>
+                            previous.filter((entry) => entry.id !== item.id)
+                          )
+                        }
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="pending-file" key={item.id}>
+                      <Paperclip size={12} /> {item.name}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPendingAttachments((previous) =>
+                            previous.filter((entry) => entry.id !== item.id)
+                          )
+                        }
+                      >
+                        <X size={12} />
+                      </button>
+                    </span>
+                  )
+                )}
+              </div>
+            ) : null}
             <div className="composer-row">
+              <button
+                type="button"
+                className="attach"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <Paperclip size={18} />
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                hidden
+                multiple
+                accept="image/*,.txt,.md,.markdown,.csv,.json,.html,.xml,.yml,.yaml,.log,.ini,.ts,.tsx,.js,.jsx,.py,.java,.kt,.css,.sql"
+                onChange={(event) => {
+                  void addFiles(event.target.files)
+                  event.currentTarget.value = ''
+                }}
+              />
               <textarea
                 ref={textareaRef}
                 rows={1}
@@ -988,7 +1261,7 @@ export default function App(): React.JSX.Element {
                   type="button"
                   className="send"
                   onClick={() => void send()}
-                  disabled={!text.trim()}
+                  disabled={!text.trim() || Boolean(blockedUntil)}
                 >
                   <ArrowUp size={20} />
                 </button>
@@ -1121,6 +1394,78 @@ export default function App(): React.JSX.Element {
                 </div>
               ) : null}
             </div>
+
+            <div className="field">
+              <label>{config.locale === 'en' ? 'Behavior' : 'Поведение'}</label>
+              <div className="sync-buttons">
+                <button
+                  type="button"
+                  className={config.insultGuard ? 'primary compact' : 'ghost'}
+                  onClick={() => updateConfig({ insultGuard: true })}
+                >
+                  {config.locale === 'en' ? 'Insult guard on' : 'Защита включена'}
+                </button>
+                <button
+                  type="button"
+                  className={!config.insultGuard ? 'primary compact' : 'ghost'}
+                  onClick={() => updateConfig({ insultGuard: false })}
+                >
+                  {config.locale === 'en' ? 'Off' : 'Выключена'}
+                </button>
+              </div>
+              <span className="hint">
+                {config.locale === 'en'
+                  ? 'If the user insults the assistant, the chat is blocked temporarily. You can unblock it manually. Turning the guard off is not recommended.'
+                  : 'Если пользователь оскорбляет помощника, чат временно блокируется. Блокировку можно снять вручную. Отключать защиту не рекомендуется.'}
+              </span>
+            </div>
+            {config.insultGuard ? (
+              <div className="field">
+                <label>{config.locale === 'en' ? 'Block minutes' : 'Минут блокировки'}</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={240}
+                  value={config.blockMinutes}
+                  onChange={(event) =>
+                    updateConfig({
+                      blockMinutes: Math.max(
+                        1,
+                        Math.min(240, Number(event.target.value) || 1)
+                      )
+                    })
+                  }
+                />
+              </div>
+            ) : null}
+            <div className="field">
+              <label>{config.locale === 'en' ? 'System prompt' : 'Системный промпт'}</label>
+              <textarea
+                rows={3}
+                value={config.systemPrompt}
+                placeholder={
+                  config.locale === 'en'
+                    ? 'Optional: how the assistant should behave'
+                    : 'Необязательно: как помощник должен себя вести'
+                }
+                onChange={(event) => updateConfig({ systemPrompt: event.target.value })}
+              />
+            </div>
+            <div className="field">
+              <label>{config.locale === 'en' ? 'Temperature' : 'Температура'}</label>
+              <input
+                type="range"
+                min={0}
+                max={2}
+                step={0.1}
+                value={config.temperature}
+                onChange={(event) =>
+                  updateConfig({ temperature: Number(event.target.value) || 0 })
+                }
+              />
+              <span className="hint">{config.temperature.toFixed(1)}</span>
+            </div>
+            <div className="settings-divider" />
 
             <>
                 <div className="field">

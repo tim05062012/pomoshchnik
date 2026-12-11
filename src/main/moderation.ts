@@ -128,6 +128,6 @@ export function isInsult(value: string): boolean {
 
 export function insultBlockMessage(minutes: number, locale: 'ru' | 'en'): string {
   return locale === 'en'
-    ? `Chat is blocked for ${minutes} min: insults are not allowed. You can turn off the insult guard in Settings → Behavior.`
-    : `Чат заблокирован на ${minutes} мин: оскорбления запрещены. Защиту можно отключить в «Настройки → Поведение».`
+    ? `Chat is blocked for ${minutes} min: insults are not allowed. You can lift the block in the chat, or turn the guard off in Settings → Behavior.`
+    : `Чат заблокирован на ${minutes} мин: оскорбления запрещены. Блокировку можно снять в чате, защиту — отключить в «Настройки → Поведение».`
 }

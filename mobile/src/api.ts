@@ -3,12 +3,30 @@ import { streamRequest } from './streamHttp'
 
 export type Role = 'user' | 'assistant'
 
+export interface ImageAttachment {
+  id: string
+  kind: 'image'
+  name: string
+  mediaType: string
+  dataUrl: string
+}
+
+export interface TextAttachment {
+  id: string
+  kind: 'text'
+  name: string
+  text: string
+}
+
+export type ChatAttachment = ImageAttachment | TextAttachment
+
 export interface ChatMessage {
   id: string
   role: Role
   content: string
   createdAt: number
   error?: string
+  attachments?: ChatAttachment[]
 }
 
 export interface ConversationMeta {
@@ -18,6 +36,7 @@ export interface ConversationMeta {
   updatedAt: number
   messageCount: number
   pinned?: boolean
+  blockedUntil?: number
 }
 
 export interface Conversation extends ConversationMeta {
@@ -44,6 +63,10 @@ export interface Config {
   mqttDeviceId: string
   oauthRefreshToken?: string
   oauthExpiresAt?: number
+  systemPrompt: string
+  temperature: number
+  insultGuard: boolean
+  blockMinutes: number
 }
 
 export interface Preset {
@@ -408,11 +431,21 @@ export async function requestForm(
   return { ok: response.ok, status: response.status, data }
 }
 
-function pruneHistory(
-  messages: ChatMessage[],
-  system: string,
-  model: string
-): Array<{ role: Role | 'system'; content: string }> {
+export function messageText(message: ChatMessage): string {
+  let text = message.content
+  for (const attachment of message.attachments ?? []) {
+    if (attachment.kind !== 'text') continue
+    text += `\n\n--- ${attachment.name} ---\n${attachment.text.slice(0, 40_000)}`
+  }
+  return text
+}
+
+function messageCost(message: ChatMessage): number {
+  const images = (message.attachments ?? []).filter((item) => item.kind === 'image').length
+  return estimateTokens(messageText(message)) + images * 1_200
+}
+
+function selectHistory(messages: ChatMessage[], system: string, model: string): ChatMessage[] {
   const budget = Math.max(
     4000,
     guessContextWindow(model) - 8192 - estimateTokens(system) - 1000
@@ -421,22 +454,77 @@ function pruneHistory(
   let used = 0
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index]
-    if (!message.content.trim()) continue
-    const cost = estimateTokens(message.content)
+    if (!messageText(message).trim()) continue
+    const cost = messageCost(message)
     if (selected.length >= 2 && used + cost > budget) break
     selected.unshift(message)
     used += cost
   }
+  return selected
+}
+
+function openAiContent(message: ChatMessage): unknown {
+  const images = (message.attachments ?? []).filter(
+    (item): item is ImageAttachment => item.kind === 'image'
+  )
+  const text = messageText(message)
+  if (!images.length) return text
   return [
-    { role: 'system', content: system },
-    ...selected.map((message) => ({
-      role: message.role,
-      content: message.content
+    { type: 'text', text },
+    ...images.map((image) => ({
+      type: 'image_url',
+      image_url: { url: image.dataUrl }
     }))
   ]
 }
 
+function anthropicContent(message: ChatMessage): unknown {
+  const images = (message.attachments ?? []).filter(
+    (item): item is ImageAttachment => item.kind === 'image'
+  )
+  const text = messageText(message)
+  if (!images.length) return text
+  return [
+    ...images.map((image) => ({
+      type: 'image',
+      source: {
+        type: 'base64',
+        media_type: image.mediaType,
+        data: image.dataUrl.split(',')[1] ?? ''
+      }
+    })),
+    { type: 'text', text }
+  ]
+}
+
+function openAiMessages(
+  messages: ChatMessage[],
+  system: string,
+  model: string
+): Array<{ role: Role | 'system'; content: unknown }> {
+  return [
+    { role: 'system', content: system },
+    ...selectHistory(messages, system, model).map((message) => ({
+      role: message.role,
+      content: openAiContent(message)
+    }))
+  ]
+}
+
+function anthropicMessages(
+  messages: ChatMessage[],
+  system: string,
+  model: string
+): Array<{ role: Role; content: unknown }> {
+  return selectHistory(messages, system, model).map((message) => ({
+    role: message.role,
+    content: anthropicContent(message)
+  }))
+}
+
 function systemPrompt(config: Config): string {
+  const custom = config.systemPrompt?.trim()
+  if (custom) return custom
   return config.locale === 'en'
     ? 'You are Assistant, a concise and helpful AI assistant. Answer in the user language.'
     : 'Ты Assistant — краткий и полезный ИИ-помощник. Отвечай на языке пользователя.'
@@ -457,8 +545,8 @@ async function sendOpenAICompatible(
     },
     body: {
       model: config.model,
-      messages: pruneHistory(messages, system, config.model),
-      temperature: 0.4,
+      messages: openAiMessages(messages, system, config.model),
+      temperature: config.temperature ?? 0.4,
       stream: false
     }
   })
@@ -476,7 +564,6 @@ async function sendAnthropic(config: Config, messages: ChatMessage[]): Promise<s
     config.locale === 'en'
       ? 'You are Assistant, a concise and helpful AI assistant.'
       : 'Ты Assistant — краткий и полезный ИИ-помощник.'
-  const pruned = pruneHistory(messages, system, config.model)
   const response = await requestJson(`${base}/messages`, {
     method: 'POST',
     headers: {
@@ -487,10 +574,9 @@ async function sendAnthropic(config: Config, messages: ChatMessage[]): Promise<s
     body: {
       model: config.model,
       max_tokens: 4096,
+      temperature: config.temperature ?? 0.4,
       system,
-      messages: pruned
-        .filter((message) => message.role !== 'system')
-        .map((message) => ({ role: message.role, content: message.content }))
+      messages: anthropicMessages(messages, system, config.model)
     }
   })
   if (!response.ok) throw new Error(friendlyError(response.data, response.status))
@@ -535,8 +621,8 @@ async function streamOpenAICompatible(
     },
     body: {
       model: config.model,
-      messages: pruneHistory(messages, systemPrompt(config), config.model),
-      temperature: 0.4,
+      messages: openAiMessages(messages, systemPrompt(config), config.model),
+      temperature: config.temperature ?? 0.4,
       stream: true
     },
     signal,
@@ -562,7 +648,6 @@ async function streamAnthropic(
   signal: AbortSignal
 ): Promise<void> {
   const base = normalizeUrl(config.baseUrl || 'https://api.anthropic.com/v1')
-  const pruned = pruneHistory(messages, systemPrompt(config), config.model)
   let buffer = ''
   await streamRequest({
     url: `${base}/messages`,
@@ -574,10 +659,9 @@ async function streamAnthropic(
     body: {
       model: config.model,
       max_tokens: 4096,
+      temperature: config.temperature ?? 0.4,
       system: systemPrompt(config),
-      messages: pruned
-        .filter((message) => message.role !== 'system')
-        .map((message) => ({ role: message.role, content: message.content })),
+      messages: anthropicMessages(messages, systemPrompt(config), config.model),
       stream: true
     },
     signal,
@@ -737,6 +821,17 @@ export async function deleteCompanionConversation(
   if (!response.ok) throw new Error(friendlyError(response.data, response.status))
 }
 
+export async function unblockCompanionConversation(
+  config: Config,
+  id: string
+): Promise<void> {
+  const response = await requestJson(
+    `${normalizeUrl(config.serverUrl)}/api/conversations/${encodeURIComponent(id)}/unblock`,
+    { method: 'POST', headers: authorized(config), body: {} }
+  )
+  if (!response.ok) throw new Error(friendlyError(response.data, response.status))
+}
+
 export interface AgentEvent {
   type: string
   text?: string
@@ -744,6 +839,7 @@ export interface AgentEvent {
   call?: any
   usedTokens?: number
   limitTokens?: number
+  until?: number
 }
 
 export async function streamCompanionChat(
@@ -814,7 +910,19 @@ export function loadConfig(fallbackLocale: 'ru' | 'en'): Config {
       mqttDeviceId: typeof raw?.mqttDeviceId === 'string' ? raw.mqttDeviceId : '',
       oauthRefreshToken:
         typeof raw?.oauthRefreshToken === 'string' ? raw.oauthRefreshToken : undefined,
-      oauthExpiresAt: typeof raw?.oauthExpiresAt === 'number' ? raw.oauthExpiresAt : undefined
+      oauthExpiresAt: typeof raw?.oauthExpiresAt === 'number' ? raw.oauthExpiresAt : undefined,
+      systemPrompt: typeof raw?.systemPrompt === 'string' ? raw.systemPrompt : '',
+      temperature:
+        typeof raw?.temperature === 'number' && raw.temperature >= 0 && raw.temperature <= 2
+          ? raw.temperature
+          : 0.4,
+      insultGuard: raw?.insultGuard !== false,
+      blockMinutes:
+        typeof raw?.blockMinutes === 'number' &&
+        raw.blockMinutes >= 1 &&
+        raw.blockMinutes <= 240
+          ? Math.round(raw.blockMinutes)
+          : 10
     }
   } catch {
     return {
@@ -834,7 +942,11 @@ export function loadConfig(fallbackLocale: 'ru' | 'en'): Config {
       syncLastVersion: 0,
       mqttUrl: 'wss://broker.hivemq.com:8884/mqtt',
       mqttCode: '',
-      mqttDeviceId: ''
+      mqttDeviceId: '',
+      systemPrompt: '',
+      temperature: 0.4,
+      insultGuard: true,
+      blockMinutes: 10
     }
   }
 }

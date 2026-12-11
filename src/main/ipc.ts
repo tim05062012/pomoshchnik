@@ -18,7 +18,8 @@ import {
   rewindToMessage,
   searchConversations,
   setPinned,
-  unblockConversation
+  unblockConversation,
+  clearAllBlocks
 } from './store'
 import {
   abortAgentRun,
@@ -144,6 +145,10 @@ export function registerIpc(): void {
   ipcMain.handle('settings:save', (_event, patch: Partial<AppSettings>) => {
     const previous = getSettings()
     const settings = saveSettings(patch)
+    if (previous.chat.insultGuard && !settings.chat.insultGuard) {
+      // Turning the guard off must never leave a chat locked.
+      clearAllBlocks()
+    }
     if (
       settings.workspace !== previous.workspace ||
       settings.knowledge.enabled !== previous.knowledge.enabled

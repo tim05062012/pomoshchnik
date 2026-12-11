@@ -912,7 +912,9 @@ export function startAgentRun(
     if (!conversation) {
       return { ok: false, error: translate(locale, 'Беседа не найдена') }
     }
-    const blockedUntil = isConversationBlocked(payload.conversationId)
+    const blockedUntil = getSettings().chat.insultGuard
+      ? isConversationBlocked(payload.conversationId)
+      : null
     if (blockedUntil) {
       const minutes = Math.max(
         1,
@@ -951,7 +953,9 @@ export function startRegeneration(
       error: translate(locale, 'Помощник уже отвечает в этой беседе')
     }
   }
-  const blockedUntil = isConversationBlocked(conversationId)
+  const blockedUntil = getSettings().chat.insultGuard
+    ? isConversationBlocked(conversationId)
+    : null
   if (blockedUntil) {
     const minutes = Math.max(1, Math.ceil((blockedUntil - Date.now()) / 60_000))
     return { ok: false, error: insultBlockMessage(minutes, locale) }

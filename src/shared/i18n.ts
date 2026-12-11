@@ -654,8 +654,8 @@ const EN: Record<string, string> = {
     'found {scanned}, read {indexed}',
   'Поведение': 'Behavior',
   'Защита общения': 'Conversation guard',
-  'Если пользователь оскорбляет помощника, чат временно блокируется. Защиту можно полностью отключить.':
-    'If the user insults the assistant, the chat is temporarily blocked. The guard can be turned off completely.',
+  'Если пользователь оскорбляет помощника, чат временно блокируется. Блокировку можно снять вручную. Отключать защиту не рекомендуется.':
+    'If the user insults the assistant, the chat is temporarily blocked. You can lift the block manually. Turning the guard off is not recommended.',
   'Реагировать на оскорбления': 'React to insults',
   'Проверка идёт локально: текст не отправляется никуда, кроме выбранного провайдера. Блокировка действует на текущий чат и снимается автоматически.':
     'The check runs locally: text is sent only to the selected provider. The block applies to the current chat and expires automatically.',

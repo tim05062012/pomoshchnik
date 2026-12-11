@@ -640,7 +640,9 @@ export default function App(): React.JSX.Element {
   const streaming = Boolean(currentStream)
   const currentMeta = (searchResults ?? conversations).find((item) => item.id === currentId)
   const blockedUntil =
-    currentMeta?.blockedUntil && currentMeta.blockedUntil > Date.now()
+    settings?.chat.insultGuard &&
+    currentMeta?.blockedUntil &&
+    currentMeta.blockedUntil > Date.now()
       ? currentMeta.blockedUntil
       : null
   const mcpConnected = mcpStatuses.filter((status) => status.connected).length
