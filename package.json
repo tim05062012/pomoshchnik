@@ -1,6 +1,6 @@
 {
   "name": "pomoshchnik",
-  "version": "0.5.6",
+  "version": "0.5.7",
   "description": "Assistant: desktop AI chat with BYOK, OAuth, MCP and documents",
   "main": "./out/main/index.js",
   "author": "Pomoshchnik",
@@ -39,6 +39,7 @@
     "@types/react-dom": "^19.3.0",
     "@types/turndown": "^5.0.5",
     "@vitejs/plugin-react": "^6.3.1",
+    "aedes": "^2.1.0",
     "dompurify": "^3.5.0",
     "electron": "^45.6.0",
     "electron-builder": "^26.18.0",
@@ -51,6 +52,7 @@
     "tsx": "^4.20.0",
     "typescript": "5.9.3",
     "vite": "^8.4.1",
+    "websocket-stream": "^5.5.2",
     "zod": "^4.6.7"
   }
 }

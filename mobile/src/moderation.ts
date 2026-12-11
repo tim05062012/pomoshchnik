@@ -126,8 +126,13 @@ export function isInsult(value: string): boolean {
   return false
 }
 
-export function insultBlockMessage(minutes: number, locale: 'ru' | 'en'): string {
+/**
+ * The block is permanent by design. The user can only take the blocking tool
+ * away from the assistant (turn the guard off) — an already blocked chat stays
+ * blocked forever.
+ */
+export function insultBlockMessage(locale: 'ru' | 'en'): string {
   return locale === 'en'
-    ? `Chat is blocked for ${minutes} min: insults are not allowed. You can lift the block in the chat, or turn the guard off in Settings → Behavior.`
-    : `Чат заблокирован на ${minutes} мин: оскорбления запрещены. Блокировку можно снять в чате, защиту — отключить в «Настройки → Поведение».`
+    ? 'Chat blocked forever: insults are not allowed. The guard can be turned off in Settings → Behavior, but this chat cannot be restored.'
+    : 'Чат заблокирован навсегда: оскорбления запрещены. Защиту можно отключить в «Настройки → Поведение», но этот чат восстановить нельзя.'
 }

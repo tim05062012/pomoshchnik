@@ -1,15 +1,29 @@
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
+import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
+import { Aedes } from 'aedes'
+import { WebSocketServer } from 'ws'
+import websocketStream from 'websocket-stream'
 import { chromium } from 'playwright-core'
 
 const root = process.cwd()
 const base = path.join(os.tmpdir(), 'opencode', `assistant-mqtt-${Date.now()}`)
 const exe = path.join(root, 'release', 'win-unpacked', 'Assistant.exe')
 const mockPort = 18090
-const mqttUrl = process.env.MQTT_TEST_URL || 'wss://broker.hivemq.com:8884/mqtt'
+const mqttUrl = process.env.MQTT_TEST_URL || 'ws://127.0.0.1:18887/mqtt'
 const code = `test-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`
+
+const broker = await Aedes.createBroker()
+const brokerServer = http.createServer()
+const brokerWs = new WebSocketServer({
+  server: brokerServer,
+  path: '/mqtt',
+  handleProtocols: () => 'mqtt'
+})
+brokerWs.on('connection', (socket) => broker.handle(websocketStream(socket)))
+await new Promise((resolve) => brokerServer.listen(18887, '127.0.0.1', resolve))
 
 function profile(name) {
   const dir = path.join(base, name)
@@ -126,6 +140,8 @@ try {
   if (a) await close(a)
   if (b) await close(b)
   try { mock.kill() } catch {}
+  await broker.close()
+  brokerServer.close()
   await wait(500)
   process.exitCode = failed ? 1 : 0
 }

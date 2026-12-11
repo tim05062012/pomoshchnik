@@ -18,6 +18,7 @@ export interface InstallResult {
 
 interface AppUpdaterPlugin {
   current(): Promise<{ version: string; versionCode: number }>
+  deviceName(): Promise<{ name: string }>
   openUrl(options: { url: string }): Promise<void>
   check(): Promise<UpdateInfo>
   downloadAndInstall(options: { url: string }): Promise<InstallResult>
@@ -31,6 +32,18 @@ const NativeUpdater = registerPlugin<AppUpdaterPlugin>('AppUpdater')
 
 export function isAndroid(): boolean {
   return Capacitor.getPlatform() === 'android'
+}
+
+export async function deviceName(): Promise<string> {
+  if (isAndroid()) {
+    try {
+      const info = await NativeUpdater.deviceName()
+      if (info?.name) return info.name
+    } catch {
+      // fall through
+    }
+  }
+  return 'Android device'
 }
 
 export async function openExternal(url: string): Promise<void> {

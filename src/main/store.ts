@@ -156,6 +156,28 @@ export function getConversation(id: string): Conversation | null {
   return readConversation(id)
 }
 
+/** Replaces the whole local chat list with the given conversations. */
+export function replaceConversations(conversations: Conversation[]): number {
+  ensureDir(conversationsDir())
+  const keep = new Set(
+    conversations.map((conversation) => conversation.id).filter((id) => SAFE_ID.test(id))
+  )
+  try {
+    for (const file of fs.readdirSync(conversationsDir()).filter((name) => name.endsWith('.json'))) {
+      const id = file.slice(0, -5)
+      if (!SAFE_ID.test(id) || keep.has(id)) continue
+      try {
+        fs.unlinkSync(join(conversationsDir(), file))
+      } catch {
+        // ignore locked files
+      }
+    }
+  } catch {
+    // ignore unreadable directory
+  }
+  return importConversations(conversations)
+}
+
 export function importConversations(conversations: Conversation[]): number {
   let written = 0
   for (const conversation of conversations) {
@@ -256,26 +278,6 @@ export function blockConversation(id: string, until: number): ConversationMeta |
   conv.updatedAt = Date.now()
   writeConversation(conv)
   return toMeta(conv)
-}
-
-export function unblockConversation(id: string): ConversationMeta | null {
-  const conv = readConversation(id)
-  if (!conv) return null
-  conv.blockedUntil = undefined
-  conv.updatedAt = Date.now()
-  writeConversation(conv)
-  return toMeta(conv)
-}
-
-/** Lifts every active block, e.g. when the insult guard is turned off. */
-export function clearAllBlocks(): void {
-  for (const meta of listConversations()) {
-    if (!meta.blockedUntil) continue
-    const conv = readConversation(meta.id)
-    if (!conv) continue
-    conv.blockedUntil = undefined
-    writeConversation(conv)
-  }
 }
 
 export function isConversationBlocked(id: string): number | null {

@@ -654,18 +654,21 @@ const EN: Record<string, string> = {
     'found {scanned}, read {indexed}',
   'Поведение': 'Behavior',
   'Защита общения': 'Conversation guard',
-  'Если пользователь оскорбляет помощника, чат временно блокируется. Блокировку можно снять вручную. Отключать защиту не рекомендуется.':
-    'If the user insults the assistant, the chat is temporarily blocked. You can lift the block manually. Turning the guard off is not recommended.',
+  'Если пользователь оскорбляет помощника, чат блокируется сразу и навсегда. Можно отключить саму защиту, но заблокированный чат восстановить нельзя. Отключать защиту не рекомендуется.':
+    'If the user insults the assistant, the chat is blocked immediately and forever. You can turn the guard itself off, but a blocked chat cannot be restored. Turning the guard off is not recommended.',
   'Реагировать на оскорбления': 'React to insults',
-  'Проверка идёт локально: текст не отправляется никуда, кроме выбранного провайдера. Блокировка действует на текущий чат и снимается автоматически.':
-    'The check runs locally: text is sent only to the selected provider. The block applies to the current chat and expires automatically.',
-  'Блокировка, минут': 'Block duration, minutes',
-  'Блокировку можно снять вручную кнопкой над полем ввода в заблокированном чате.':
-    'You can remove the block manually with the button above the input in the blocked chat.',
-  'Чат разблокирован': 'Chat unblocked',
-  'Разблокировать': 'Unblock',
-  'Чат заблокирован до {time} из-за оскорблений':
-    'Chat blocked until {time} because of insults',
+  'Проверка идёт локально: текст не отправляется никуда, кроме выбранного провайдера.':
+    'The check runs locally: text is sent only to the selected provider.',
+  'Чат заблокирован навсегда из-за оскорблений':
+    'Chat blocked forever because of insults',
+  'Блокировка необратима. Единственный способ — заранее выключить защиту, тогда помощник не сможет блокировать чаты.':
+    'The block is irreversible. The only option is to turn the guard off in advance so the assistant cannot block chats.',
+  'Устройства нашли друг друга': 'Devices found each other',
+  'Выберите, с какого устройства взять чаты и настройки. После выбора все устройства синхронизируются, а это окно исчезнет.':
+    'Choose which device to take chats and settings from. After the choice all devices sync and this window closes.',
+  'Это устройство': 'This device',
+  'Нет данных': 'No data',
+  'Объединить все чаты': 'Merge all chats',
   'Встреча': 'Meeting',
   'Запись встречи': 'Meeting recording',
   'Assistant запишет системный звук и микрофон, расшифрует речь и составит протокол. Аудио не сохраняется — только текст.':

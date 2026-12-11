@@ -1,4 +1,5 @@
 import OpenAI from 'openai'
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { ModelInfo, ProviderSettings, ProviderTestResult } from '../shared/types'
@@ -15,6 +16,8 @@ export function normalizeBaseUrl(url: string): string {
   return url.trim().replace(/\/+$/, '')
 }
 
+const OPENCODE_SESSION = `assistant-${randomUUID()}`
+
 export function providerHeaders(presetId: string): Record<string, string> | undefined {
   const preset = getProviderPreset(presetId as ProviderSettings['presetId'])
   if (preset.oauth === 'anthropic') {
@@ -26,6 +29,12 @@ export function providerHeaders(presetId: string): Record<string, string> | unde
     return {
       'HTTP-Referer': 'https://pomoshchnik.app',
       'X-Title': 'Assistant'
+    }
+  }
+  if (presetId === 'opencode-go') {
+    return {
+      'x-opencode-session': OPENCODE_SESSION,
+      'User-Agent': 'Assistant/0.5.7'
     }
   }
   return undefined

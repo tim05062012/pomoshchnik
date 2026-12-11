@@ -3,10 +3,48 @@ import type { Config, Conversation } from './api'
 
 const CHUNK_SIZE = 90_000
 const PUBLISH_INTERVAL = 15_000
+const PRESENCE_INTERVAL = 15_000
+const PRESENCE_TTL = 90_000
+const DECISION_WAIT = 15_000
 
 export interface MqttStatus {
   connected: boolean
   message: string
+}
+
+export interface SyncDeviceInfo {
+  id: string
+  name: string
+  platform: string
+  snapshotUpdatedAt: number
+}
+
+export interface SyncChoiceState {
+  open: boolean
+  devices: SyncDeviceInfo[]
+  requestedAt: number
+}
+
+export interface SyncMetaPatch {
+  knownDevices?: string[]
+  lastDecisionAt?: number
+  mqttDeviceName?: string
+  mqttUpdatedAt?: number
+}
+
+export interface SyncPrefs {
+  ui?: { locale?: 'ru' | 'en' }
+  chat?: { insultGuard?: boolean }
+}
+
+interface Device extends SyncDeviceInfo {
+  lastSeen: number
+}
+
+interface RemoteSnapshot {
+  updatedAt: number
+  chunks: number
+  parts: Map<number, string>
 }
 
 function base64(bytes: Uint8Array): string {
@@ -29,13 +67,9 @@ async function derive(code: string): Promise<{ topic: string; key: CryptoKey }> 
     .map((byte) => byte.toString(16).padStart(2, '0'))
     .join('')
     .slice(0, 32)
-  const base = await crypto.subtle.importKey(
-    'raw',
-    encoder.encode(code),
-    'PBKDF2',
-    false,
-    ['deriveKey']
-  )
+  const base = await crypto.subtle.importKey('raw', encoder.encode(code), 'PBKDF2', false, [
+    'deriveKey'
+  ])
   const key = await crypto.subtle.deriveKey(
     {
       name: 'PBKDF2',
@@ -48,7 +82,7 @@ async function derive(code: string): Promise<{ topic: string; key: CryptoKey }> 
     false,
     ['encrypt', 'decrypt']
   )
-  return { topic: `assistant/v1/${hash}`, key }
+  return { topic: `assistant/v2/${hash}`, key }
 }
 
 async function encrypt(value: string, key: CryptoKey): Promise<string> {
@@ -64,9 +98,7 @@ async function encrypt(value: string, key: CryptoKey): Promise<string> {
 async function decrypt(value: string, key: CryptoKey): Promise<string> {
   const raw = JSON.parse(value) as { iv: string; tag?: string; data: string }
   const payload = fromBase64(raw.data)
-  const combined = raw.tag
-    ? new Uint8Array([...payload, ...fromBase64(raw.tag)])
-    : payload
+  const combined = raw.tag ? new Uint8Array([...payload, ...fromBase64(raw.tag)]) : payload
   const data = await crypto.subtle.decrypt(
     { name: 'AES-GCM', iv: fromBase64(raw.iv) as BufferSource },
     key,
@@ -75,19 +107,21 @@ async function decrypt(value: string, key: CryptoKey): Promise<string> {
   return new TextDecoder().decode(data)
 }
 
-function snapshot(conversations: Conversation[], prefs: Record<string, unknown>) {
+async function hashText(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
+function snapshot(conversations: Conversation[], prefs: Record<string, unknown>, updatedAt = Date.now()) {
   return {
     version: 1,
-    updatedAt: Date.now(),
+    updatedAt,
     prefs,
     conversations: conversations.filter((conversation) => conversation.messages.length)
   }
 }
 
-function merge(
-  local: Conversation[],
-  remote: Conversation[]
-): Conversation[] {
+function merge(local: Conversation[], remote: Conversation[]): Conversation[] {
   const byId = new Map<string, Conversation>()
   for (const conversation of local) byId.set(conversation.id, conversation)
   for (const conversation of remote) {
@@ -99,45 +133,99 @@ function merge(
   return [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt)
 }
 
+const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
 export class MqttSync {
   private client: MqttClient | null = null
   private timer: number | null = null
+  private presenceTimer: number | null = null
   private initialTimer: number | null = null
   private topic = ''
   private key: CryptoKey | null = null
-  private pendingMeta: { updatedAt: number; chunks: number } | null = null
-  private chunks = new Map<number, string>()
-  private lastHash = ''
+  private devices = new Map<string, Device>()
+  private snapshots = new Map<string, RemoteSnapshot>()
+  private lastContent = ''
   private lastChunks = 0
   private publishing = false
   private publishTask: Promise<void> = Promise.resolve()
+  private choice: SyncChoiceState = { open: false, devices: [], requestedAt: 0 }
+  private applying = false
+  private applyNotBefore = 0
 
   constructor(
-    private readonly config: Config,
+    private readonly getConfig: () => Config,
     private readonly getConversations: () => Conversation[],
     private readonly applyConversations: (conversations: Conversation[]) => void,
-    private readonly onStatus: (status: MqttStatus) => void
+    private readonly onStatus: (status: MqttStatus) => void,
+    private readonly onChoice: (state: SyncChoiceState) => void,
+    private readonly onMeta: (patch: SyncMetaPatch) => void,
+    private readonly onPrefs: (prefs: SyncPrefs) => void
   ) {}
+
+  private deviceId(): string {
+    return this.getConfig().mqttDeviceId || buildDeviceId()
+  }
+
+  private deviceName(): string {
+    return this.getConfig().mqttDeviceName?.trim() || 'Android device'
+  }
+
+  private self(): SyncDeviceInfo {
+    return {
+      id: this.deviceId(),
+      name: this.deviceName(),
+      platform: 'Android',
+      snapshotUpdatedAt: this.getConfig().mqttUpdatedAt ?? 0
+    }
+  }
+
+  private prefs(): Record<string, unknown> {
+    return {
+      ui: { locale: this.getConfig().locale },
+      chat: { insultGuard: this.getConfig().insultGuard }
+    }
+  }
 
   async start(): Promise<void> {
     this.stop()
-    const code = this.config.mqttCode.trim()
+    const code = this.getConfig().mqttCode.trim()
     if (!code) return
     const derived = await derive(code)
     this.topic = derived.topic
     this.key = derived.key
-    const url = this.config.mqttUrl.trim() || 'wss://broker.hivemq.com:8884/mqtt'
+    const url = this.getConfig().mqttUrl.trim() || 'wss://broker.hivemq.com:8884/mqtt'
     this.client = mqtt.connect(url, {
-      clientId: `assistant-mobile-${this.config.mqttDeviceId || buildDeviceId()}`,
+      clientId: `assistant-mobile-${this.deviceId()}`,
       clean: true,
       reconnectPeriod: 5000,
-      connectTimeout: 15000
+      connectTimeout: 15000,
+      will: {
+        topic: `${this.topic}/presence/${this.deviceId()}`,
+        payload: '',
+        retain: true,
+        qos: 1
+      }
     })
     this.client.on('connect', () => {
       this.onStatus({ connected: true, message: 'MQTT подключён' })
-      this.client?.subscribe([`${this.topic}/meta`, `${this.topic}/chunk/+`], { qos: 0 })
+      this.applyNotBefore = Date.now() + 3000
+      this.client?.subscribe(
+        [
+          `${this.topic}/presence/+`,
+          `${this.topic}/device/+/meta`,
+          `${this.topic}/device/+/chunk/+`,
+          `${this.topic}/decision`
+        ],
+        { qos: 1 }
+      )
+      void this.publishPresence()
       if (this.initialTimer !== null) window.clearTimeout(this.initialTimer)
       this.initialTimer = window.setTimeout(() => void this.publish(true), 3000)
+      window.setTimeout(() => {
+        if (!this.client) return
+        for (const id of this.snapshots.keys()) void this.autoApply(id)
+        this.refreshChoice()
+      }, 3500)
     })
     this.client.on('close', () => {
       this.onStatus({ connected: false, message: 'MQTT отключён' })
@@ -149,6 +237,10 @@ export class MqttSync {
       void this.onMessage(topic, payload.toString())
     })
     this.timer = window.setInterval(() => void this.publish(false), PUBLISH_INTERVAL)
+    this.presenceTimer = window.setInterval(() => {
+      void this.publishPresence()
+      this.refreshChoice()
+    }, PRESENCE_INTERVAL)
   }
 
   stop(): void {
@@ -156,11 +248,23 @@ export class MqttSync {
       window.clearInterval(this.timer)
       this.timer = null
     }
+    if (this.presenceTimer !== null) {
+      window.clearInterval(this.presenceTimer)
+      this.presenceTimer = null
+    }
     if (this.initialTimer !== null) {
       window.clearTimeout(this.initialTimer)
       this.initialTimer = null
     }
     if (this.client) {
+      try {
+        this.client.publish(`${this.topic}/presence/${this.deviceId()}`, '', {
+          retain: true,
+          qos: 1
+        })
+      } catch {
+        // ignore
+      }
       try {
         this.client.end(true)
       } catch {
@@ -168,12 +272,34 @@ export class MqttSync {
       }
       this.client = null
     }
+    this.devices.clear()
+    this.snapshots.clear()
+    this.choice = { open: false, devices: [], requestedAt: 0 }
   }
 
-  async publish(force = false): Promise<void> {
+  private async publishPresence(): Promise<void> {
+    if (!this.client || !this.key) return
+    try {
+      const presence = {
+        id: this.deviceId(),
+        name: this.deviceName(),
+        platform: 'Android',
+        lastSeen: Date.now(),
+        snapshotUpdatedAt: this.getConfig().mqttUpdatedAt ?? 0
+      }
+      await this.publishMessage(
+        `${this.topic}/presence/${this.deviceId()}`,
+        await encrypt(JSON.stringify(presence), this.key)
+      )
+    } catch {
+      // ignore presence errors
+    }
+  }
+
+  async publish(force = false, updatedAt?: number): Promise<void> {
     if (this.publishing) return this.publishTask
     this.publishing = true
-    this.publishTask = this.doPublish(force).finally(() => {
+    this.publishTask = this.doPublish(force, updatedAt).finally(() => {
       this.publishing = false
     })
     return this.publishTask
@@ -189,13 +315,14 @@ export class MqttSync {
     })
   }
 
-  private async doPublish(force: boolean): Promise<void> {
+  private async doPublish(force: boolean, updatedAt?: number): Promise<void> {
     const client = this.client
     if (!client || !this.key) return
-    const payload = snapshot(this.getConversations(), { ui: { locale: this.config.locale } })
-    if (!payload.conversations.length) return
-    const hash = await hashText(JSON.stringify(payload))
-    if (!force && hash === this.lastHash) return
+    const payload = snapshot(this.getConversations(), this.prefs(), updatedAt)
+    const hash = await hashText(
+      JSON.stringify({ prefs: payload.prefs, conversations: payload.conversations })
+    )
+    if (!force && hash === this.lastContent) return
     const encrypted = await encrypt(JSON.stringify(payload), this.key)
     const chunks: string[] = []
     for (let index = 0; index < encrypted.length; index += CHUNK_SIZE) {
@@ -203,92 +330,275 @@ export class MqttSync {
     }
     const writes: Promise<void>[] = []
     for (let index = 0; index < chunks.length; index++) {
-      writes.push(this.publishMessage(`${this.topic}/chunk/${index}`, chunks[index]))
+      writes.push(
+        this.publishMessage(`${this.topic}/device/${this.deviceId()}/chunk/${index}`, chunks[index])
+      )
     }
     for (let index = chunks.length; index < this.lastChunks; index++) {
-      writes.push(this.publishMessage(`${this.topic}/chunk/${index}`, ''))
+      writes.push(
+        this.publishMessage(`${this.topic}/device/${this.deviceId()}/chunk/${index}`, '')
+      )
     }
     await Promise.all(writes)
     await this.publishMessage(
-      `${this.topic}/meta`,
-      JSON.stringify({ updatedAt: payload.updatedAt, chunks: chunks.length })
+      `${this.topic}/device/${this.deviceId()}/meta`,
+      await encrypt(JSON.stringify({ updatedAt: payload.updatedAt, chunks: chunks.length }), this.key)
     )
     this.lastChunks = chunks.length
-    this.lastHash = hash
+    this.lastContent = hash
+    this.onMeta({ mqttUpdatedAt: payload.updatedAt })
     this.onStatus({ connected: true, message: 'Отправлено в MQTT' })
+  }
+
+  private closeChoiceAndRetry(): void {
+    const wasOpen = this.choice.open
+    if (wasOpen) {
+      this.choice = { open: false, devices: [], requestedAt: 0 }
+      this.onChoice(this.choice)
+    }
+    if (!wasOpen) return
+    for (const id of this.snapshots.keys()) void this.autoApply(id)
+  }
+
+  private refreshChoice(): void {
+    if (this.applying) return
+    const self = this.self()
+    const others = [...this.devices.values()]
+      .filter((device) => device.id !== self.id && Date.now() - device.lastSeen < PRESENCE_TTL)
+      .sort((a, b) => a.name.localeCompare(b.name))
+    if (!others.length) {
+      this.closeChoiceAndRetry()
+      return
+    }
+    const known = new Set(this.getConfig().knownDevices ?? [])
+    const hasNew = others.some((device) => !known.has(device.id))
+    const never = !this.getConfig().lastDecisionAt
+    if (!hasNew && !never) {
+      this.closeChoiceAndRetry()
+      return
+    }
+    const list: SyncDeviceInfo[] = [
+      { ...self, snapshotUpdatedAt: this.getConfig().mqttUpdatedAt ?? 0 },
+      ...others.map((device) => ({
+        id: device.id,
+        name: device.name,
+        platform: device.platform,
+        snapshotUpdatedAt: device.snapshotUpdatedAt
+      }))
+    ]
+    const same =
+      this.choice.open &&
+      this.choice.devices.map((item) => `${item.id}:${item.snapshotUpdatedAt}`).join('|') ===
+        list.map((item) => `${item.id}:${item.snapshotUpdatedAt}`).join('|')
+    if (same) return
+    this.choice = { open: true, devices: list, requestedAt: Date.now() }
+    this.onChoice(this.choice)
+  }
+
+  async choose(source: string): Promise<void> {
+    if (!this.client || !this.key) return
+    const at = Date.now()
+    await this.publishMessage(
+      `${this.topic}/decision`,
+      await encrypt(JSON.stringify({ at, source, chooser: this.deviceId() }), this.key)
+    )
+    await this.applyDecision(at, source)
+  }
+
+  private async applyDecision(at: number, source: string): Promise<void> {
+    if (this.applying) return
+    this.applying = true
+    this.onMeta({
+      lastDecisionAt: at,
+      knownDevices: [...new Set([this.deviceId(), ...this.devices.keys()])]
+    })
+    try {
+      let payload: ReturnType<typeof snapshot> | null = null
+      if (source === 'merge') {
+        const started = Date.now()
+        while (Date.now() - started < 3000) {
+          if ([...this.devices.keys()].every((id) => this.snapshots.has(id))) break
+          await delay(200)
+        }
+        payload = await this.mergeAll()
+      } else if (source === this.deviceId()) {
+        payload = snapshot(this.getConversations(), this.prefs())
+      } else {
+        payload = await this.waitForSnapshot(source)
+      }
+      if (payload) {
+        this.applyPayload(payload)
+        await this.publish(true, payload.updatedAt)
+      }
+    } finally {
+      this.applying = false
+      this.choice = { open: false, devices: [], requestedAt: 0 }
+      this.onChoice(this.choice)
+    }
+  }
+
+  private applyPayload(payload: ReturnType<typeof snapshot>): void {
+    this.applyConversations(payload.conversations as Conversation[])
+    this.onPrefs(payload.prefs as SyncPrefs)
+    this.onMeta({ mqttUpdatedAt: payload.updatedAt })
+    this.lastContent = ''
+    this.onStatus({ connected: true, message: 'Синхронизировано по выбору' })
+  }
+
+  private async mergeAll(): Promise<ReturnType<typeof snapshot>> {
+    let result = snapshot(this.getConversations(), this.prefs())
+    for (const [, remote] of this.snapshots) {
+      const payload = await this.complete(remote)
+      if (!payload) continue
+      result = {
+        version: 1,
+        updatedAt: Math.max(result.updatedAt, payload.updatedAt),
+        prefs: payload.prefs,
+        conversations: merge(result.conversations, payload.conversations as Conversation[])
+      }
+    }
+    return result
+  }
+
+  private async complete(remote: RemoteSnapshot): Promise<ReturnType<typeof snapshot> | null> {
+    if (!this.key || remote.parts.size < remote.chunks) return null
+    const parts: string[] = []
+    for (let index = 0; index < remote.chunks; index++) {
+      const part = remote.parts.get(index)
+      if (part === undefined) return null
+      parts.push(part)
+    }
+    try {
+      return JSON.parse(await decrypt(parts.join(''), this.key)) as ReturnType<typeof snapshot>
+    } catch {
+      return null
+    }
+  }
+
+  private async waitForSnapshot(
+    device: string,
+    timeout = DECISION_WAIT
+  ): Promise<ReturnType<typeof snapshot> | null> {
+    const started = Date.now()
+    while (Date.now() - started < timeout) {
+      const remote = this.snapshots.get(device)
+      if (remote) {
+        const payload = await this.complete(remote)
+        if (payload) return payload
+      }
+      await delay(200)
+    }
+    return null
+  }
+
+  private async autoApply(device: string): Promise<void> {
+    if (this.choice.open || this.applying) return
+    if (Date.now() < this.applyNotBefore) return
+    if (device === this.deviceId()) return
+    const remote = this.snapshots.get(device)
+    if (!remote) return
+    const payload = await this.complete(remote)
+    if (!payload) return
+    const localUpdated = this.getConfig().mqttUpdatedAt ?? 0
+    if (payload.updatedAt <= localUpdated && this.getConversations().length) return
+    const merged = merge(this.getConversations(), payload.conversations as Conversation[])
+    this.applyConversations(merged)
+    this.onPrefs(payload.prefs as SyncPrefs)
+    this.onMeta({ mqttUpdatedAt: payload.updatedAt })
+    this.lastContent = ''
+    await this.publish(false, payload.updatedAt)
   }
 
   private async onMessage(topic: string, payload: string): Promise<void> {
     if (!this.key) return
-    if (topic === `${this.topic}/meta`) {
+    if (topic === `${this.topic}/decision`) {
+      if (!payload) return
       try {
-        const meta = JSON.parse(payload) as { updatedAt: number; chunks: number }
-        if (!meta || !Number.isFinite(meta.chunks)) return
-        this.pendingMeta = meta
-        for (const key of [...this.chunks.keys()]) {
-          if (key >= meta.chunks) this.chunks.delete(key)
+        const decision = JSON.parse(await decrypt(payload, this.key)) as {
+          at?: number
+          source?: string
         }
-        await this.applyRemote()
+        if (!decision?.at || !decision.source) return
+        if (decision.at <= (this.getConfig().lastDecisionAt ?? 0)) return
+        await this.applyDecision(decision.at, decision.source)
       } catch {
         // ignore
       }
       return
     }
-    const match = new RegExp(
-      `^${this.topic.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/chunk/(\\d+)$`
-    ).exec(topic)
-    if (!match) return
-    this.chunks.set(Number(match[1]), payload)
-    await this.applyRemote()
-  }
-
-  private async applyRemote(): Promise<void> {
-    if (!this.pendingMeta || !this.key) return
-    if (this.chunks.size < this.pendingMeta.chunks) return
-    const parts: string[] = []
-    for (let index = 0; index < this.pendingMeta.chunks; index++) {
-      const part = this.chunks.get(index)
-      if (part === undefined) return
-      parts.push(part)
-    }
-    try {
-      const remote = JSON.parse(await decrypt(parts.join(''), this.key)) as {
-        updatedAt: number
-        prefs?: Record<string, unknown>
-        conversations?: Conversation[]
+    const presenceMatch = /\/presence\/([a-zA-Z0-9-]+)$/.exec(topic)
+    if (presenceMatch) {
+      if (!payload) {
+        this.devices.delete(presenceMatch[1])
+        this.refreshChoice()
+        return
       }
-      if (this.initialTimer !== null) {
-        window.clearTimeout(this.initialTimer)
-        this.initialTimer = null
-      }
-      const merged = merge(this.getConversations(), remote.conversations ?? [])
-      this.applyConversations(merged)
-      this.onStatus({ connected: true, message: 'Получено из MQTT' })
-      this.pendingMeta = null
-      this.chunks.clear()
-      const payload = snapshot(merged, remote.prefs ?? {})
-      const hash = await hashText(JSON.stringify(payload))
-      const remoteHash = await hashText(
-        JSON.stringify({
-          version: 1,
-          updatedAt: remote.updatedAt,
-          prefs: remote.prefs ?? {},
-          conversations: remote.conversations ?? []
+      try {
+        const presence = JSON.parse(await decrypt(payload, this.key)) as {
+          id?: string
+          name?: string
+          platform?: string
+          lastSeen?: number
+          snapshotUpdatedAt?: number
+        }
+        if (!presence?.id || presence.id === this.deviceId()) return
+        this.devices.set(presence.id, {
+          id: presence.id,
+          name: presence.name || presence.id.slice(0, 8),
+          platform: presence.platform || 'device',
+          snapshotUpdatedAt: presence.snapshotUpdatedAt ?? 0,
+          lastSeen: presence.lastSeen ?? Date.now()
         })
-      )
-      if (hash !== remoteHash) {
-        window.setTimeout(() => void this.publish(true), 800)
-      } else {
-        this.lastHash = hash
+        this.refreshChoice()
+      } catch {
+        // ignore
       }
-    } catch (error) {
+      return
+    }
+    const metaMatch = /\/device\/([a-zA-Z0-9-]+)\/meta$/.exec(topic)
+    if (metaMatch) {
+      const id = metaMatch[1]
+      try {
+        const meta = JSON.parse(await decrypt(payload, this.key)) as {
+          updatedAt?: number
+          chunks?: number
+        }
+        if (!meta || !Number.isFinite(meta.chunks)) return
+        const existing = this.snapshots.get(id)
+        if (existing && existing.updatedAt === (meta.updatedAt ?? 0)) return
+        const parts =
+          existing && existing.updatedAt === 0 ? existing.parts : new Map<number, string>()
+        for (const key of [...parts.keys()]) {
+          if (key >= Number(meta.chunks)) parts.delete(key)
+        }
+        this.snapshots.set(id, {
+          updatedAt: meta.updatedAt ?? 0,
+          chunks: Number(meta.chunks),
+          parts
+        })
+        const device = this.devices.get(id)
+        if (device) device.snapshotUpdatedAt = meta.updatedAt ?? device.snapshotUpdatedAt
+        this.refreshChoice()
+        await this.autoApply(id)
+      } catch {
+        // ignore
+      }
+      return
+    }
+    const chunkMatch = /\/device\/([a-zA-Z0-9-]+)\/chunk\/(\d+)$/.exec(topic)
+    if (chunkMatch) {
+      const id = chunkMatch[1]
+      let remote = this.snapshots.get(id)
+      if (!remote) {
+        remote = { updatedAt: 0, chunks: Number.MAX_SAFE_INTEGER, parts: new Map() }
+        this.snapshots.set(id, remote)
+      }
+      const index = Number(chunkMatch[2])
+      if (!payload) remote.parts.delete(index)
+      else remote.parts.set(index, payload)
+      await this.autoApply(id)
     }
   }
-}
-
-async function hashText(value: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
 export function buildDeviceId(): string {
@@ -302,4 +612,3 @@ export function buildAccountCode(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(24))
   return base64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
-

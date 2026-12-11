@@ -67,6 +67,7 @@ export type ProviderPresetId =
   | 'openai-chatgpt'
   | 'openrouter'
   | 'openrouter-oauth'
+  | 'opencode-go'
   | 'deepseek'
   | 'gemini'
   | 'anthropic'
@@ -220,8 +221,24 @@ export interface SyncSettings {
   mqttUrl: string
   mqttCode: string
   mqttDeviceId: string
+  mqttDeviceName?: string
+  knownDevices?: string[]
+  lastDecisionAt?: number
   lastSyncAt?: number
   localUpdatedAt?: number
+}
+
+export interface SyncDevice {
+  id: string
+  name: string
+  platform: string
+  snapshotUpdatedAt: number
+}
+
+export interface SyncChoiceState {
+  open: boolean
+  devices: SyncDevice[]
+  requestedAt: number
 }
 
 export interface SyncStatus {

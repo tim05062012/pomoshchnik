@@ -16,7 +16,6 @@ await page.evaluate(() => {
   const config = JSON.parse(localStorage.getItem('assistant.config') ?? '{}')
   config.locale = 'en'
   config.insultGuard = true
-  config.blockMinutes = 10
   config.mode = 'standalone'
   localStorage.removeItem('assistant.chats')
   localStorage.setItem('assistant.config', JSON.stringify(config))
@@ -28,15 +27,15 @@ await page.evaluate(() => document.querySelector('.send')?.click())
 await wait(800)
 console.log('banner:', JSON.stringify(await page.evaluate(() => document.querySelector('.block-banner')?.innerText)))
 console.log('send disabled:', await page.evaluate(() => document.querySelector('.send')?.disabled))
+console.log('unblock button:', await page.evaluate(() => Boolean(document.querySelector('.block-banner button'))))
 const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('assistant.chats') ?? '[]'))
-console.log('blockedUntil:', stored[0]?.blockedUntil ? 'set' : 'missing', 'messages:', stored[0]?.messages?.length)
-await page.evaluate(() => document.querySelector('.block-banner button')?.click())
-await wait(600)
-console.log('banner after unblock:', await page.evaluate(() => Boolean(document.querySelector('.block-banner'))))
-console.log('send enabled:', await page.evaluate(() => !document.querySelector('.send')?.disabled))
-const after = await page.evaluate(() => JSON.parse(localStorage.getItem('assistant.chats') ?? '[]'))
-console.log('blockedUntil after:', after[0]?.blockedUntil ?? 'none')
-// Settings: turn the guard off and confirm the warning + controls.
+const until = stored[0]?.blockedUntil ?? 0
+console.log('blockedUntil permanent:', until > Date.now() + 365 * 24 * 60 * 60 * 1000)
+console.log('messages:', stored[0]?.messages?.length)
+// The composer stays disabled for a permanently blocked chat.
+await page.fill('.composer textarea', 'hello')
+console.log('send still disabled:', await page.evaluate(() => document.querySelector('.send')?.disabled))
+// Turning the guard off must keep the existing block.
 await page.evaluate(() => document.querySelectorAll('.topbar-actions button')[1]?.click())
 await wait(700)
 console.log(
@@ -52,4 +51,13 @@ await page.evaluate(() => {
 await wait(400)
 const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('assistant.config') ?? '{}'))
 console.log('guard after off:', saved.insultGuard)
+await page.evaluate(() => document.querySelectorAll('.topbar-actions button')[0]?.click())
+await wait(600)
+console.log(
+  'chat still blocked after guard off:',
+  await page.evaluate(() =>
+    JSON.parse(localStorage.getItem('assistant.chats') ?? '[]')[0]?.blockedUntil >
+    Date.now() + 365 * 24 * 60 * 60 * 1000
+  )
+)
 await browser.close().catch(() => {})

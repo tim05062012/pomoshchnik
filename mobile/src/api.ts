@@ -61,6 +61,10 @@ export interface Config {
   mqttUrl: string
   mqttCode: string
   mqttDeviceId: string
+  mqttDeviceName: string
+  knownDevices: string[]
+  lastDecisionAt: number
+  mqttUpdatedAt: number
   oauthRefreshToken?: string
   oauthExpiresAt?: number
   systemPrompt: string
@@ -103,6 +107,25 @@ export const PRESETS: Preset[] = [
       'deepseek/deepseek-chat-v3.1',
       'qwen/qwen3-coder',
       'x-ai/grok-4'
+    ]
+  },
+  {
+    id: 'opencode-go',
+    name: 'OpenCode Go (subscription)',
+    baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+    models: [
+      'kimi-k3',
+      'kimi-k3.1-pro',
+      'glm-5.3-flash',
+      'glm-5.4',
+      'deepseek-v4.1-flash',
+      'gpt-5.6-luna',
+      'gpt-6-luna',
+      'claude-haiku-5-5',
+      'qwen3.8-max',
+      'minimax-m4',
+      'mimo-v2.6-pro',
+      'grok-4.7'
     ]
   },
   {
@@ -294,6 +317,16 @@ export function normalizeUrl(url: string): string {
   return url.trim().replace(/\/+$/, '')
 }
 
+export function providerHeaders(config: Config): Record<string, string> {
+  if (config.presetId === 'opencode-go') {
+    return {
+      'x-opencode-session': config.mqttDeviceId || 'assistant-mobile',
+      'User-Agent': 'Assistant/0.5.7'
+    }
+  }
+  return {}
+}
+
 /** Reads the provider's live model list. Errors are treated as "no list". */
 export async function listProviderModels(config: Config): Promise<string[]> {
   const preset = presetById(config.presetId)
@@ -304,7 +337,7 @@ export async function listProviderModels(config: Config): Promise<string[]> {
   const response = await requestJson(`${base}/models`, {
     headers: anthropic
       ? { 'x-api-key': config.apiKey, 'anthropic-version': '2023-06-01' }
-      : { Authorization: `Bearer ${config.apiKey}` }
+      : { Authorization: `Bearer ${config.apiKey}`, ...providerHeaders(config) }
   })
   if (!response.ok) return []
   const data = response.data as any
@@ -541,7 +574,8 @@ async function sendOpenAICompatible(
     method: 'POST',
     headers: {
       Authorization: `Bearer ${config.apiKey}`,
-      'Content-Type': 'application/json'
+      'Content-Type': 'application/json',
+      ...providerHeaders(config)
     },
     body: {
       model: config.model,
@@ -617,7 +651,8 @@ async function streamOpenAICompatible(
     url: `${base}/chat/completions`,
     headers: {
       Authorization: `Bearer ${config.apiKey}`,
-      'Content-Type': 'application/json'
+      'Content-Type': 'application/json',
+      ...providerHeaders(config)
     },
     body: {
       model: config.model,
@@ -821,17 +856,6 @@ export async function deleteCompanionConversation(
   if (!response.ok) throw new Error(friendlyError(response.data, response.status))
 }
 
-export async function unblockCompanionConversation(
-  config: Config,
-  id: string
-): Promise<void> {
-  const response = await requestJson(
-    `${normalizeUrl(config.serverUrl)}/api/conversations/${encodeURIComponent(id)}/unblock`,
-    { method: 'POST', headers: authorized(config), body: {} }
-  )
-  if (!response.ok) throw new Error(friendlyError(response.data, response.status))
-}
-
 export interface AgentEvent {
   type: string
   text?: string
@@ -908,6 +932,15 @@ export function loadConfig(fallbackLocale: 'ru' | 'en'): Config {
           : 'wss://broker.hivemq.com:8884/mqtt',
       mqttCode: typeof raw?.mqttCode === 'string' ? raw.mqttCode : '',
       mqttDeviceId: typeof raw?.mqttDeviceId === 'string' ? raw.mqttDeviceId : '',
+      mqttDeviceName:
+        typeof raw?.mqttDeviceName === 'string' ? raw.mqttDeviceName : '',
+      knownDevices: Array.isArray(raw?.knownDevices)
+        ? raw.knownDevices.filter((item): item is string => typeof item === 'string')
+        : [],
+      lastDecisionAt:
+        typeof raw?.lastDecisionAt === 'number' ? raw.lastDecisionAt : 0,
+      mqttUpdatedAt:
+        typeof raw?.mqttUpdatedAt === 'number' ? raw.mqttUpdatedAt : 0,
       oauthRefreshToken:
         typeof raw?.oauthRefreshToken === 'string' ? raw.oauthRefreshToken : undefined,
       oauthExpiresAt: typeof raw?.oauthExpiresAt === 'number' ? raw.oauthExpiresAt : undefined,
@@ -943,6 +976,10 @@ export function loadConfig(fallbackLocale: 'ru' | 'en'): Config {
       mqttUrl: 'wss://broker.hivemq.com:8884/mqtt',
       mqttCode: '',
       mqttDeviceId: '',
+      mqttDeviceName: '',
+      knownDevices: [],
+      lastDecisionAt: 0,
+      mqttUpdatedAt: 0,
       systemPrompt: '',
       temperature: 0.4,
       insultGuard: true,

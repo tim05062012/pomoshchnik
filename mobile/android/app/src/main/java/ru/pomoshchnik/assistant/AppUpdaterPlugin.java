@@ -124,6 +124,18 @@ public class AppUpdaterPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void deviceName(PluginCall call) {
+        String model = Build.MODEL == null ? "" : Build.MODEL.trim();
+        String maker = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.trim();
+        String name = model;
+        if (!maker.isEmpty() && !model.toLowerCase().startsWith(maker.toLowerCase())) {
+            name = maker + " " + model;
+        }
+        if (name.isEmpty()) name = "Android device";
+        call.resolve(new JSObject().put("name", name));
+    }
+
+    @PluginMethod
     public void openUrl(PluginCall call) {
         String url = call.getString("url");
         if (url == null || url.isEmpty()) {

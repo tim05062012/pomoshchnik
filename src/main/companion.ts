@@ -11,8 +11,7 @@ import {
   deleteConversation,
   getConversation,
   listConversations,
-  searchConversations,
-  unblockConversation
+  searchConversations
 } from './store'
 import { abortAgentRun, startAgentRun, startRegeneration } from './agent/runtime'
 import { getModelInfo } from './provider-client'
@@ -387,13 +386,6 @@ async function handleRequest(
 
   if (request.method === 'POST' && pathname === '/api/conversations') {
     sendJson(response, 200, { ok: true, conversation: createConversation() })
-    return
-  }
-
-  const unblockMatch = /^\/api\/conversations\/([a-zA-Z0-9_-]+)\/unblock$/.exec(pathname)
-  if (request.method === 'POST' && unblockMatch) {
-    const meta = unblockConversation(unblockMatch[1])
-    sendJson(response, 200, { ok: Boolean(meta), conversation: meta })
     return
   }
 

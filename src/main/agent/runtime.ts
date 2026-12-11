@@ -503,8 +503,7 @@ async function runAgent(
     emit({ type: 'start' })
 
     if (settings.chat.insultGuard && isInsult(text)) {
-      const minutes = settings.chat.blockMinutes
-      const until = Date.now() + minutes * 60_000
+      const until = Number.MAX_SAFE_INTEGER
       blockConversation(conversationId, until)
 
       if (!options.existingUserId) {
@@ -519,7 +518,7 @@ async function runAgent(
         appendMessage(conversationId, offending)
       }
 
-      const blockedText = insultBlockMessage(minutes, locale)
+      const blockedText = insultBlockMessage(locale)
       const refusal = saveAssistant({ error: blockedText })
       emit({ type: 'blocked', until, message: blockedText })
       const conv = getConversation(conversationId)
@@ -912,18 +911,9 @@ export function startAgentRun(
     if (!conversation) {
       return { ok: false, error: translate(locale, 'Беседа не найдена') }
     }
-    const blockedUntil = getSettings().chat.insultGuard
-      ? isConversationBlocked(payload.conversationId)
-      : null
+    const blockedUntil = isConversationBlocked(payload.conversationId)
     if (blockedUntil) {
-      const minutes = Math.max(
-        1,
-        Math.ceil((blockedUntil - Date.now()) / 60_000)
-      )
-      return {
-        ok: false,
-        error: insultBlockMessage(minutes, locale)
-      }
+      return { ok: false, error: insultBlockMessage(locale) }
     }
   } catch {
     return { ok: false, error: translate(locale, 'Беседа не найдена') }
@@ -953,12 +943,9 @@ export function startRegeneration(
       error: translate(locale, 'Помощник уже отвечает в этой беседе')
     }
   }
-  const blockedUntil = getSettings().chat.insultGuard
-    ? isConversationBlocked(conversationId)
-    : null
+  const blockedUntil = isConversationBlocked(conversationId)
   if (blockedUntil) {
-    const minutes = Math.max(1, Math.ceil((blockedUntil - Date.now()) / 60_000))
-    return { ok: false, error: insultBlockMessage(minutes, locale) }
+    return { ok: false, error: insultBlockMessage(locale) }
   }
   const removed = removeLastAssistant(conversationId)
   if (!removed) return { ok: false, error: translate(locale, 'Беседа не найдена') }

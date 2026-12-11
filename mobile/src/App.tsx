@@ -43,16 +43,22 @@ import {
   saveConfig,
   saveLocalConversations,
   sendStandaloneStream,
-  streamCompanionChat,
-  unblockCompanionConversation
+  streamCompanionChat
 } from './api'
 import { insultBlockMessage, isInsult } from './moderation'
-import { MqttSync, buildAccountCode, buildDeviceId, type MqttStatus } from './mqttSync'
+import {
+  MqttSync,
+  buildAccountCode,
+  buildDeviceId,
+  type MqttStatus,
+  type SyncChoiceState
+} from './mqttSync'
 import {
   checkForUpdate,
   currentVersion,
   downloadAndInstall,
   isAndroid,
+  deviceName,
   isNewer,
   openExternal,
   type UpdateInfo
@@ -214,6 +220,7 @@ export default function App(): React.JSX.Element {
   const [syncMessage, setSyncMessage] = useState('')
   const [syncError, setSyncError] = useState('')
   const [mqttStatus, setMqttStatus] = useState<MqttStatus | null>(null)
+  const [syncChoice, setSyncChoice] = useState<SyncChoiceState | null>(null)
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null)
   const [updateProgress, setUpdateProgress] = useState<number | null>(null)
   const [updateBusy, setUpdateBusy] = useState(false)
@@ -244,6 +251,7 @@ export default function App(): React.JSX.Element {
     }
   )
   const mqttRef = useRef<MqttSync | null>(null)
+  const configRef = useRef(config)
   const localChatsRef = useRef<Conversation[]>([])
   const modelFetchRef = useRef<Set<string>>(new Set())
   const [settingsSaved, setSettingsSaved] = useState(false)
@@ -398,6 +406,23 @@ export default function App(): React.JSX.Element {
   }, [config])
 
   useEffect(() => {
+    if (!config.mqttDeviceId) {
+      updateConfig({ mqttDeviceId: buildDeviceId() })
+    }
+  }, [config.mqttDeviceId, updateConfig])
+
+  useEffect(() => {
+    if (config.mqttDeviceName) return
+    let alive = true
+    void deviceName().then((name) => {
+      if (alive) updateConfig({ mqttDeviceName: name })
+    })
+    return () => {
+      alive = false
+    }
+  }, [config.mqttDeviceName, updateConfig])
+
+  useEffect(() => {
     if (config.mode !== 'companion' || !config.token) {
       setServerOnline(false)
       return
@@ -450,9 +475,7 @@ export default function App(): React.JSX.Element {
 
   const messages = current?.messages ?? []
   const blockedUntil =
-    current?.blockedUntil &&
-    current.blockedUntil > Date.now() &&
-    (useCompanion || config.insultGuard)
+    current?.blockedUntil && current.blockedUntil > Date.now()
       ? current.blockedUntil
       : null
   const chats = useMemo(() => {
@@ -575,49 +598,17 @@ export default function App(): React.JSX.Element {
     [config.locale, useCompanion]
   )
 
-  const unblockCurrent = async (): Promise<void> => {
-    if (!current) return
-    try {
-      if (useCompanion && companionChats.some((chat) => chat.id === current.id)) {
-        await unblockCompanionConversation(config, current.id)
-        setCurrent((previous) =>
-          previous ? { ...previous, blockedUntil: undefined } : previous
-        )
-        void refreshCompanionChats()
-      } else {
-        setCurrent((previous) =>
-          previous ? { ...previous, blockedUntil: undefined } : previous
-        )
-        setLocalChats((previous) => {
-          const next = previous.map((chat) =>
-            chat.id === current.id ? { ...chat, blockedUntil: undefined } : chat
-          )
-          saveLocalConversations(next)
-          return next
-        })
-      }
-      setError('')
-    } catch (issue) {
-      setError(issue instanceof Error ? issue.message : String(issue))
-    }
-  }
-
   const send = async (): Promise<void> => {
     const value = text.trim()
     if (!value || sending) return
     const base = current ?? newConversation()
     if (blockedUntil) {
-      setError(
-        insultBlockMessage(
-          Math.max(1, Math.ceil((blockedUntil - Date.now()) / 60_000)),
-          config.locale
-        )
-      )
+      setError(insultBlockMessage(config.locale))
       return
     }
     if (!useCompanion && config.insultGuard && isInsult(value)) {
-      const until = Date.now() + config.blockMinutes * 60_000
-      const blockedMessage = insultBlockMessage(config.blockMinutes, config.locale)
+      const until = Number.MAX_SAFE_INTEGER
+      const blockedMessage = insultBlockMessage(config.locale)
       const offending: ChatMessage = {
         id: makeId(),
         role: 'user',
@@ -878,6 +869,10 @@ export default function App(): React.JSX.Element {
     localChatsRef.current = localChats
   }, [localChats])
 
+  useEffect(() => {
+    configRef.current = config
+  }, [config])
+
   const checkUpdates = async (quiet = true): Promise<void> => {
     if (!isAndroid()) return
     try {
@@ -951,7 +946,7 @@ export default function App(): React.JSX.Element {
       return
     }
     const sync = new MqttSync(
-      config,
+      () => configRef.current,
       () => localChatsRef.current,
       (conversations) => {
         setLocalChats(conversations)
@@ -962,7 +957,19 @@ export default function App(): React.JSX.Element {
             : previous
         )
       },
-      (status) => setMqttStatus(status)
+      (status) => setMqttStatus(status),
+      (state) => setSyncChoice(state),
+      (patch) => updateConfig(patch),
+      (prefs) => {
+        const patch: Partial<Config> = {}
+        if (prefs.ui?.locale === 'ru' || prefs.ui?.locale === 'en') {
+          patch.locale = prefs.ui.locale
+        }
+        if (typeof prefs.chat?.insultGuard === 'boolean') {
+          patch.insultGuard = prefs.chat.insultGuard
+        }
+        if (Object.keys(patch).length) updateConfig(patch)
+      }
     )
     mqttRef.current = sync
     setSyncError('')
@@ -1064,21 +1071,16 @@ export default function App(): React.JSX.Element {
           <ShieldAlert size={18} />
           <div>
             <strong>
-              {config.locale === 'en' ? 'Chat blocked until ' : 'Чат заблокирован до '}
-              {new Date(blockedUntil).toLocaleTimeString(
-                config.locale === 'en' ? 'en-US' : 'ru-RU',
-                { hour: '2-digit', minute: '2-digit' }
-              )}
+              {config.locale === 'en'
+                ? 'Chat blocked forever'
+                : 'Чат заблокирован навсегда'}
             </strong>
             <span>
               {config.locale === 'en'
-                ? 'Insults are not allowed. You can lift the block.'
-                : 'Оскорбления запрещены. Блокировку можно снять.'}
+                ? 'Insults are not allowed. This chat cannot be restored.'
+                : 'Оскорбления запрещены. Этот чат восстановить нельзя.'}
             </span>
           </div>
-          <button type="button" className="ghost" onClick={() => void unblockCurrent()}>
-            {config.locale === 'en' ? 'Unblock' : 'Разблокировать'}
-          </button>
         </div>
       ) : null}
 
@@ -1415,29 +1417,10 @@ export default function App(): React.JSX.Element {
               </div>
               <span className="hint">
                 {config.locale === 'en'
-                  ? 'If the user insults the assistant, the chat is blocked temporarily. You can unblock it manually. Turning the guard off is not recommended.'
-                  : 'Если пользователь оскорбляет помощника, чат временно блокируется. Блокировку можно снять вручную. Отключать защиту не рекомендуется.'}
+                  ? 'If the user insults the assistant, the chat is blocked immediately and forever. You can turn the guard itself off, but a blocked chat cannot be restored. Turning the guard off is not recommended.'
+                  : 'Если пользователь оскорбляет помощника, чат блокируется сразу и навсегда. Можно отключить саму защиту, но заблокированный чат восстановить нельзя. Отключать защиту не рекомендуется.'}
               </span>
             </div>
-            {config.insultGuard ? (
-              <div className="field">
-                <label>{config.locale === 'en' ? 'Block minutes' : 'Минут блокировки'}</label>
-                <input
-                  type="number"
-                  min={1}
-                  max={240}
-                  value={config.blockMinutes}
-                  onChange={(event) =>
-                    updateConfig({
-                      blockMinutes: Math.max(
-                        1,
-                        Math.min(240, Number(event.target.value) || 1)
-                      )
-                    })
-                  }
-                />
-              </div>
-            ) : null}
             <div className="field">
               <label>{config.locale === 'en' ? 'System prompt' : 'Системный промпт'}</label>
               <textarea
@@ -1817,6 +1800,68 @@ export default function App(): React.JSX.Element {
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      ) : null}
+
+      {syncChoice?.open ? (
+        <div className="sheet-backdrop">
+          <div className="model-sheet sync-dialog" onClick={(event) => event.stopPropagation()}>
+            <div className="sheet-grip" />
+            <div className="sheet-head">
+              <strong>
+                {config.locale === 'en'
+                  ? 'Devices found each other'
+                  : 'Устройства нашли друг друга'}
+              </strong>
+            </div>
+            <p className="sync-lead">
+              {config.locale === 'en'
+                ? 'Choose which device to take chats and settings from. All devices will sync and this window will close.'
+                : 'Выберите, с какого устройства взять чаты и настройки. Все устройства синхронизируются, а это окно исчезнет.'}
+            </p>
+            <div className="sync-list">
+              {syncChoice.devices.map((device) => (
+                <button
+                  key={device.id}
+                  type="button"
+                  className="sync-item"
+                  onClick={() => {
+                    setSyncChoice(null)
+                    void mqttRef.current?.choose(device.id)
+                  }}
+                >
+                  <span className="sync-item-main">
+                    <strong>{device.name}</strong>
+                    <span>
+                      {device.platform}
+                      {device.id === config.mqttDeviceId
+                        ? config.locale === 'en'
+                          ? ' · this device'
+                          : ' · это устройство'
+                        : ''}
+                    </span>
+                  </span>
+                  <span className="sync-item-time">
+                    {device.snapshotUpdatedAt
+                      ? new Date(device.snapshotUpdatedAt).toLocaleString(
+                          config.locale === 'en' ? 'en-US' : 'ru-RU'
+                        )
+                      : '—'}
+                  </span>
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="ghost"
+              onClick={() => {
+                setSyncChoice(null)
+                void mqttRef.current?.choose('merge')
+              }}
+            >
+              {config.locale === 'en' ? 'Merge all chats' : 'Объединить все чаты'}
+            </button>
           </div>
         </div>
       ) : null}

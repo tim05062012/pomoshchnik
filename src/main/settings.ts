@@ -64,7 +64,10 @@ const DEFAULT_SETTINGS: AppSettings = {
     lastVersion: 0,
     mqttUrl: 'wss://broker.hivemq.com:8884/mqtt',
     mqttCode: '',
-    mqttDeviceId: ''
+    mqttDeviceId: '',
+    mqttDeviceName: '',
+    knownDevices: [],
+    lastDecisionAt: 0
   },
   ui: {
     fontSize: 'normal',
@@ -301,6 +304,15 @@ function normalizeSync(raw: unknown): SyncSettings {
       typeof value.mqttCode === 'string' ? decryptSecret(value.mqttCode) : '',
     mqttDeviceId:
       typeof value.mqttDeviceId === 'string' ? value.mqttDeviceId : '',
+    mqttDeviceName:
+      typeof value.mqttDeviceName === 'string' ? value.mqttDeviceName : '',
+    knownDevices: Array.isArray(value.knownDevices)
+      ? value.knownDevices.filter((item): item is string => typeof item === 'string')
+      : [],
+    lastDecisionAt:
+      typeof value.lastDecisionAt === 'number' && value.lastDecisionAt > 0
+        ? value.lastDecisionAt
+        : 0,
     lastSyncAt:
       typeof value.lastSyncAt === 'number' && value.lastSyncAt > 0
         ? value.lastSyncAt

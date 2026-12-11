@@ -3158,3 +3158,71 @@ html[data-font='large'] .empty-lead {
     padding: 10px;
   }
 }
+
+.sync-choice {
+  width: min(500px, 100%);
+}
+
+.sync-choice-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 20px 20px;
+}
+
+.sync-choice-lead {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.sync-choice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sync-choice-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel-2);
+  color: var(--ink);
+  text-align: left;
+}
+
+.sync-choice-item:hover {
+  border-color: var(--accent);
+}
+
+.sync-choice-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sync-choice-main strong {
+  font-size: 14px;
+}
+
+.sync-choice-main span {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.sync-choice-time {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.sync-choice-actions {
+  display: flex;
+  justify-content: flex-end;
+}

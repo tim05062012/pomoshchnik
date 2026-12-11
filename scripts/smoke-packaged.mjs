@@ -389,7 +389,7 @@ try {
   await page.fill('.composer-input', 'ты дурак')
   await page.click('.send-button')
   await page.waitForFunction(
-    () => /Chat is blocked|Чат заблокирован/.test(document.body.innerText),
+    () => /Chat blocked|Chat is blocked|Чат заблокирован/.test(document.body.innerText),
     null,
     { timeout: 30_000 }
   )
@@ -401,6 +401,9 @@ try {
   if (!blockedConversation.blockedUntil || blockedConversation.blockedUntil <= Date.now()) {
     throw new Error('Insult guard did not block the conversation')
   }
+  if (blockedConversation.blockedUntil < Date.now() + 365 * 24 * 60 * 60 * 1000) {
+    throw new Error('Insult guard blocked the conversation only temporarily')
+  }
   await page.evaluate(() =>
     window.api.saveSettings({ chat: { insultGuard: false, blockMinutes: 10 } })
   )
@@ -408,14 +411,13 @@ try {
     (id) => window.api.getConversation(id),
     conversations[0].id
   )
-  if (afterDisable?.blockedUntil) {
-    throw new Error('Turning the insult guard off did not clear the block')
+  if (!afterDisable?.blockedUntil) {
+    throw new Error('Turning the guard off must not restore a blocked chat')
   }
-  await page.evaluate((id) => window.api.unblockConversation(id), conversations[0].id)
   await page.evaluate(() =>
     window.api.saveSettings({ chat: { insultGuard: true, blockMinutes: 10 } })
   )
-  console.log('insult guard OK')
+  console.log('insult guard OK (permanent)')
 
   await page.evaluate(() =>
     window.api.saveSettings({

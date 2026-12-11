@@ -18,8 +18,6 @@ import {
   rewindToMessage,
   searchConversations,
   setPinned,
-  unblockConversation,
-  clearAllBlocks
 } from './store'
 import {
   abortAgentRun,
@@ -37,7 +35,10 @@ import {
   syncNow
 } from './sync'
 import {
+  chooseMqttSource,
+  getMqttChoice,
   getMqttStatus,
+  setMqttChoiceListener,
   startMqttSync,
   stopMqttSync,
   syncMqttNow
@@ -119,6 +120,9 @@ export function registerIpc(): void {
   setOAuthStatusListener((status) => {
     broadcast('oauth:status', status)
   })
+  setMqttChoiceListener((state) => {
+    broadcast('sync:choice', state)
+  })
 
   ipcMain.handle('settings:get', () => getSettings())
 
@@ -145,10 +149,6 @@ export function registerIpc(): void {
   ipcMain.handle('settings:save', (_event, patch: Partial<AppSettings>) => {
     const previous = getSettings()
     const settings = saveSettings(patch)
-    if (previous.chat.insultGuard && !settings.chat.insultGuard) {
-      // Turning the guard off must never leave a chat locked.
-      clearAllBlocks()
-    }
     if (
       settings.workspace !== previous.workspace ||
       settings.knowledge.enabled !== previous.knowledge.enabled
@@ -219,6 +219,12 @@ export function registerIpc(): void {
   ipcMain.handle('sync:now', () =>
     getSettings().sync.mode === 'mqtt' ? syncMqttNow() : syncNow()
   )
+  ipcMain.handle('sync:choice', () =>
+    getSettings().sync.mode === 'mqtt'
+      ? getMqttChoice()
+      : { open: false, devices: [], requestedAt: 0 }
+  )
+  ipcMain.handle('sync:choose', (_event, source: string) => chooseMqttSource(source))
   ipcMain.handle('sync:register', () => registerCloudAccount())
   ipcMain.handle('sync:login', () => loginCloudAccount())
   ipcMain.handle('sync:pickFolder', async (event) => {
@@ -409,9 +415,6 @@ export function registerIpc(): void {
     'conversations:pin',
     (_event, payload: { id: string; pinned: boolean }) =>
       setPinned(payload.id, payload.pinned)
-  )
-  ipcMain.handle('conversations:unblock', (_event, id: string) =>
-    unblockConversation(id)
   )
   ipcMain.handle(
     'conversations:export',

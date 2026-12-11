@@ -27,6 +27,7 @@ import type {
   ProviderTestResult,
   SendMessagePayload,
   SendMessageResult,
+  SyncChoiceState,
   SyncStatus,
   TranscriptionResult,
   UpdateStatus
@@ -71,6 +72,15 @@ const api = {
   getModelInfo: (): Promise<ModelInfo> => ipcRenderer.invoke('settings:modelInfo'),
 
   getSyncStatus: (): Promise<SyncStatus> => ipcRenderer.invoke('sync:status'),
+  getSyncChoice: (): Promise<SyncChoiceState> => ipcRenderer.invoke('sync:choice'),
+  syncChoose: (source: string): Promise<void> => ipcRenderer.invoke('sync:choose', source),
+  onSyncChoice: (callback: (state: SyncChoiceState) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, state: SyncChoiceState): void => {
+      callback(state)
+    }
+    ipcRenderer.on('sync:choice', listener)
+    return () => ipcRenderer.removeListener('sync:choice', listener)
+  },
   syncNow: (): Promise<SyncStatus> => ipcRenderer.invoke('sync:now'),
   registerSyncAccount: (): Promise<SyncStatus> => ipcRenderer.invoke('sync:register'),
   loginSyncAccount: (): Promise<SyncStatus> => ipcRenderer.invoke('sync:login'),
@@ -166,8 +176,6 @@ const api = {
     ipcRenderer.invoke('conversations:rename', { id, title }),
   pinConversation: (id: string, pinned: boolean): Promise<ConversationMeta | null> =>
     ipcRenderer.invoke('conversations:pin', { id, pinned }),
-  unblockConversation: (id: string): Promise<ConversationMeta | null> =>
-    ipcRenderer.invoke('conversations:unblock', id),
   exportConversation: (
     id: string,
     format: 'docx' | 'pdf'

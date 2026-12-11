@@ -148,6 +148,31 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     protocol: 'openai'
   },
   {
+    id: 'opencode-go',
+    name: 'OpenCode Go (подписка)',
+    nameEn: 'OpenCode Go (subscription)',
+    baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+    models: [
+      'kimi-k3',
+      'kimi-k3.1-pro',
+      'glm-5.3-flash',
+      'glm-5.4',
+      'deepseek-v4.1-flash',
+      'gpt-5.6-luna',
+      'gpt-6-luna',
+      'claude-haiku-5-5',
+      'qwen3.8-max',
+      'minimax-m4',
+      'mimo-v2.6-pro',
+      'grok-4.7'
+    ],
+    keyUrl: 'https://opencode.ai/auth',
+    hint: 'Подписка OpenCode Go ($10/мес). Вставьте личный API-ключ из OpenCode Console — ключ работает и в Assistant.',
+    hintEn:
+      'OpenCode Go subscription ($10/month). Paste the personal API key from the OpenCode Console — it works in Assistant too.',
+    requiresKey: true
+  },
+  {
     id: 'gemini',
     name: 'Google Gemini',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/',

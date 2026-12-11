@@ -20,6 +20,7 @@ import type {
   ModelInfo,
   PluginStatus,
   SendMessagePayload,
+  SyncChoiceState,
   ToolCallView,
   UiSettings,
   UpdateStatus
@@ -71,6 +72,7 @@ export default function App(): React.JSX.Element {
   const [modelInfo, setModelInfo] = useState<ModelInfo | null>(null)
   const [dismissedUpdate, setDismissedUpdate] = useState<string | null>(null)
   const [showOnboarding, setShowOnboarding] = useState(false)
+  const [syncChoice, setSyncChoice] = useState<SyncChoiceState | null>(null)
   const [showSettings, setShowSettings] = useState(false)
   const [showTemplates, setShowTemplates] = useState(false)
   const [showFiles, setShowFiles] = useState(false)
@@ -106,6 +108,11 @@ export default function App(): React.JSX.Element {
       return () => window.speechSynthesis.removeEventListener?.('voiceschanged', warmUp)
     }
     return undefined
+  }, [])
+
+  useEffect(() => {
+    void window.api.getSyncChoice().then(setSyncChoice).catch(() => undefined)
+    return window.api.onSyncChoice((state) => setSyncChoice(state))
   }, [])
 
   const notify = useCallback((message: string, kind: ToastKind = 'info') => {
@@ -575,15 +582,6 @@ export default function App(): React.JSX.Element {
     }
   }
 
-  const unblockConversation = async (id: string): Promise<void> => {
-    const meta = await window.api.unblockConversation(id)
-    if (!meta) return
-    setConversations((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, blockedUntil: meta.blockedUntil } : item))
-    )
-    notify(t('Чат разблокирован'), 'success')
-  }
-
   const deleteConversation = async (id: string): Promise<void> => {
     const meta = conversations.find((item) => item.id === id)
     const title = meta?.title ?? t('эту беседу')
@@ -640,9 +638,7 @@ export default function App(): React.JSX.Element {
   const streaming = Boolean(currentStream)
   const currentMeta = (searchResults ?? conversations).find((item) => item.id === currentId)
   const blockedUntil =
-    settings?.chat.insultGuard &&
-    currentMeta?.blockedUntil &&
-    currentMeta.blockedUntil > Date.now()
+    currentMeta?.blockedUntil && currentMeta.blockedUntil > Date.now()
       ? currentMeta.blockedUntil
       : null
   const mcpConnected = mcpStatuses.filter((status) => status.connected).length
@@ -849,21 +845,7 @@ export default function App(): React.JSX.Element {
             {blockedUntil ? (
               <div className="blocked-banner">
                 <Shield size={16} />
-                <span>
-                  {t('Чат заблокирован до {time} из-за оскорблений', {
-                    time: new Date(blockedUntil).toLocaleTimeString(
-                      locale === 'en' ? 'en-US' : 'ru-RU',
-                      { hour: '2-digit', minute: '2-digit' }
-                    )
-                  })}
-                </span>
-                <button
-                  type="button"
-                  className="link-button"
-                  onClick={() => currentId && void unblockConversation(currentId)}
-                >
-                  {t('Разблокировать')}
-                </button>
+                <span>{t('Чат заблокирован навсегда из-за оскорблений')}</span>
               </div>
             ) : null}
             <Composer
@@ -917,6 +899,66 @@ export default function App(): React.JSX.Element {
             onSaved={handleSettingsSaved}
             notify={notify}
           />
+        ) : null}
+
+        {syncChoice?.open ? (
+          <div className="modal-backdrop">
+            <div className="modal sync-choice" role="dialog" aria-modal="true">
+              <div className="modal-header">
+                <h2>{t('Устройства нашли друг друга')}</h2>
+              </div>
+              <div className="sync-choice-body">
+                <p className="sync-choice-lead">
+                  {t(
+                    'Выберите, с какого устройства взять чаты и настройки. После выбора все устройства синхронизируются, а это окно исчезнет.'
+                  )}
+                </p>
+                <div className="sync-choice-list">
+                  {syncChoice.devices.map((device) => {
+                    const isSelf = device.id === settings?.sync.mqttDeviceId
+                    return (
+                      <button
+                        key={device.id}
+                        type="button"
+                        className="sync-choice-item"
+                        onClick={() => {
+                          setSyncChoice(null)
+                          void window.api.syncChoose(device.id)
+                        }}
+                      >
+                        <span className="sync-choice-main">
+                          <strong>{device.name}</strong>
+                          <span>
+                            {device.platform}
+                            {isSelf ? ` · ${t('Это устройство')}` : ''}
+                          </span>
+                        </span>
+                        <span className="sync-choice-time">
+                          {device.snapshotUpdatedAt
+                            ? new Date(device.snapshotUpdatedAt).toLocaleString(
+                                locale === 'en' ? 'en-US' : 'ru-RU'
+                              )
+                            : t('Нет данных')}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+                <div className="sync-choice-actions">
+                  <button
+                    type="button"
+                    className="ghost"
+                    onClick={() => {
+                      setSyncChoice(null)
+                      void window.api.syncChoose('merge')
+                    }}
+                  >
+                    {t('Объединить все чаты')}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
         ) : null}
 
         {showTemplates ? (
