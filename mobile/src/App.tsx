@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUp,
+  AudioLines,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -52,6 +53,7 @@ import {
   presetById,
   saveConfig,
   saveLocalConversations,
+  sendStandalone,
   sendStandaloneStream,
   streamCompanionChat
 } from './api'
@@ -71,6 +73,13 @@ import {
   knowledgeCount,
   searchKnowledge
 } from './knowledge'
+import { appLockSupported, isAppLockAvailable, unlockApp } from './applock'
+import { searchWeb } from './websearch'
+import {
+  backgroundSyncSupported,
+  startBackgroundSync,
+  stopBackgroundSync
+} from './backgroundSync'
 import {
   buildDocx,
   buildXlsx,
@@ -115,6 +124,7 @@ const T = {
     stop: 'Остановить',
     thinking: 'Думаю…',
     searchFiles: 'Ищу в файлах…',
+    webSearch: 'Ищу в интернете…',
     mode: 'Режим',
     standalone: 'Автономно',
     companion: 'Через компьютер',
@@ -151,6 +161,7 @@ const T = {
     stop: 'Stop',
     thinking: 'Thinking…',
     searchFiles: 'Searching your files…',
+    webSearch: 'Searching the web…',
     mode: 'Mode',
     standalone: 'Standalone',
     companion: 'Via computer',
@@ -335,6 +346,16 @@ export default function App(): React.JSX.Element {
   const [voiceBusy, setVoiceBusy] = useState(false)
   const [knowledgeChunks, setKnowledgeChunks] = useState(0)
   const [knowledgeBusy, setKnowledgeBusy] = useState(false)
+  const [locked, setLocked] = useState(() => appLockSupported() && config.appLock)
+  const [meetingOpen, setMeetingOpen] = useState(false)
+  const [meetingRecording, setMeetingRecording] = useState(false)
+  const [meetingSeconds, setMeetingSeconds] = useState(0)
+  const [meetingBusy, setMeetingBusy] = useState(false)
+  const [meetingStatus, setMeetingStatus] = useState('')
+  const [meetingNotes, setMeetingNotes] = useState('')
+  const [docPrompt, setDocPrompt] = useState('')
+  const [docFormat, setDocFormat] = useState<'docx' | 'xlsx' | 'pdf'>('docx')
+  const [docBusy, setDocBusy] = useState(false)
   const knowledgeInputRef = useRef<HTMLInputElement>(null)
   const [speakingId, setSpeakingId] = useState<string | null>(null)
   const [qwenDevice, setQwenDevice] = useState<QwenDevice | null>(null)
@@ -980,6 +1001,152 @@ export default function App(): React.JSX.Element {
     }
   }
 
+  const startMeeting = async (): Promise<void> => {
+    if (!voiceSupported()) {
+      setError(
+        config.locale === 'en'
+          ? 'Meeting recording works in the Android app'
+          : 'Запись встреч работает в Android-приложении'
+      )
+      return
+    }
+    try {
+      await startVoiceRecording()
+      setMeetingRecording(true)
+      setMeetingSeconds(0)
+      setMeetingNotes('')
+      setMeetingStatus(config.locale === 'en' ? 'Recording…' : 'Идёт запись…')
+      setError('')
+    } catch (issue) {
+      setError(issue instanceof Error ? issue.message : String(issue))
+    }
+  }
+
+  const stopMeeting = async (): Promise<void> => {
+    if (!meetingRecording) return
+    setMeetingRecording(false)
+    setMeetingBusy(true)
+    setMeetingStatus(config.locale === 'en' ? 'Transcribing…' : 'Расшифровываю…')
+    try {
+      const { path } = await stopVoiceRecording()
+      const apiKey = config.voiceKey.trim() || config.apiKey.trim()
+      if (!apiKey) {
+        throw new Error(
+          config.locale === 'en'
+            ? 'Add a speech-to-text API key in Settings → Behavior'
+            : 'Укажите ключ распознавания речи в «Настройки → Поведение»'
+        )
+      }
+      const transcript = await transcribeVoice({
+        url: config.voiceUrl,
+        apiKey,
+        model: config.voiceModel,
+        language: config.voiceLanguage,
+        path
+      })
+      if (!transcript.trim()) throw new Error('Речь не распознана')
+      setMeetingStatus(config.locale === 'en' ? 'Writing notes…' : 'Составляю протокол…')
+      try {
+        const summary = await sendStandalone(config, [
+          {
+            id: makeId(),
+            role: 'user',
+            content:
+              'Ты — секретарь встречи. Составь протокол на русском: краткое резюме, темы, решения, задачи с ответственными и сроками, если они упомянуты. Верни только Markdown.\n\nТранскрипт:\n' +
+              transcript.slice(0, 50_000),
+            createdAt: Date.now()
+          }
+        ])
+        setMeetingNotes(summary)
+      } catch {
+        setMeetingNotes(transcript)
+      }
+      setMeetingStatus(config.locale === 'en' ? 'Done' : 'Готово')
+    } catch (issue) {
+      setMeetingStatus(issue instanceof Error ? issue.message : String(issue))
+    } finally {
+      setMeetingBusy(false)
+    }
+  }
+
+  const saveMeetingNotes = async (action: 'save' | 'share'): Promise<void> => {
+    if (!meetingNotes.trim()) return
+    try {
+      const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')
+      const text = `# Встреча ${new Date().toLocaleString()}\n\n${meetingNotes}\n`
+      const bytes = new TextEncoder().encode(text)
+      await (action === 'save' ? saveBytes : shareBytes)(
+        `Meeting-${stamp}.md`,
+        'text/markdown',
+        bytes
+      )
+      setStatus(action === 'save' ? 'Сохранено в Загрузки' : 'Экспорт открыт')
+      window.setTimeout(() => setStatus(''), 2000)
+    } catch (issue) {
+      setError(issue instanceof Error ? issue.message : String(issue))
+    }
+  }
+
+  const generateDocument = async (): Promise<void> => {
+    const prompt = docPrompt.trim()
+    if (!prompt || docBusy) return
+    setDocBusy(true)
+    try {
+      const instruction =
+        docFormat === 'xlsx'
+          ? 'Верни только таблицу в формате TSV: первая строка — заголовки, разделитель — табуляция. Без пояснений и Markdown-разметки.'
+          : 'Верни только готовый текст документа без пояснений и без Markdown-разметки.'
+      const text = await sendStandalone(config, [
+        {
+          id: makeId(),
+          role: 'user',
+          content: `${instruction}\n\nЗапрос: ${prompt}`,
+          createdAt: Date.now()
+        }
+      ])
+      const safe =
+        prompt
+          .replace(/[\\/:*?"<>|]+/g, ' ')
+          .trim()
+          .slice(0, 48) || 'Assistant document'
+      if (docFormat === 'xlsx') {
+        const rows = text
+          .trim()
+          .split(/\r?\n/)
+          .map((line) => line.split('\t'))
+        const bytes = await buildXlsx(safe, rows)
+        await (exportAction === 'save' ? saveBytes : shareBytes)(
+          `${safe}.xlsx`,
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          bytes
+        )
+      } else if (docFormat === 'pdf') {
+        await createPdf(`${safe}.pdf`, safe, text, exportAction)
+      } else {
+        const bytes = await buildDocx(safe, text)
+        await (exportAction === 'save' ? saveBytes : shareBytes)(
+          `${safe}.docx`,
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          bytes
+        )
+      }
+      setExportOpen(false)
+      setDocPrompt('')
+      setStatus(config.locale === 'en' ? 'Document ready' : 'Документ готов')
+      window.setTimeout(() => setStatus(''), 2500)
+    } catch (issue) {
+      setError(issue instanceof Error ? issue.message : String(issue))
+    } finally {
+      setDocBusy(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!meetingRecording) return
+    const timer = window.setInterval(() => setMeetingSeconds((value) => value + 1), 1000)
+    return () => window.clearInterval(timer)
+  }, [meetingRecording])
+
   const speakMessage = async (text: string, id: string): Promise<void> => {
     if (!ttsSupported()) {
       setError(
@@ -1182,9 +1349,18 @@ export default function App(): React.JSX.Element {
             // keep the current token; the provider will explain the failure
           }
         }
-        const knowledge = sendConfig.knowledgeEnabled
-          ? await searchKnowledge(value, 4)
-          : ''
+        const contextParts: string[] = []
+        if (sendConfig.knowledgeEnabled) {
+          const local = await searchKnowledge(value, 4)
+          if (local) contextParts.push(local)
+        }
+        if (sendConfig.searchEnabled) {
+          setStatus(t.webSearch)
+          const web = await searchWeb(value)
+          if (web) contextParts.push(web)
+          setStatus(t.thinking)
+        }
+        const knowledge = contextParts.join('\n\n')
         await sendStandaloneStream(
           sendConfig,
           [...base.messages, userMessage],
@@ -1285,6 +1461,18 @@ export default function App(): React.JSX.Element {
     void knowledgeCount().then(setKnowledgeChunks)
   }, [])
 
+  useEffect(() => {
+    if (!locked) return
+    void isAppLockAvailable().then((available) => {
+      if (!available) setLocked(false)
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const tryUnlock = async (): Promise<void> => {
+    if (await unlockApp()) setLocked(false)
+  }
+
   const checkUpdates = async (quiet = true): Promise<void> => {
     if (!isAndroid()) return
     try {
@@ -1349,6 +1537,15 @@ export default function App(): React.JSX.Element {
     // Run once on mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  useEffect(() => {
+    if (!backgroundSyncSupported()) return
+    if (config.backgroundSync && config.mqttCode.trim()) {
+      void startBackgroundSync().catch(() => undefined)
+    } else {
+      void stopBackgroundSync().catch(() => undefined)
+    }
+  }, [config.backgroundSync, config.mqttCode])
 
   useEffect(() => {
     if (!config.mqttCode.trim()) {
@@ -1422,6 +1619,20 @@ export default function App(): React.JSX.Element {
 
   return (
     <div className="app">
+      {locked ? (
+        <div className="lock-screen">
+          <div className="lock-logo">A</div>
+          <strong>Assistant</strong>
+          <span>
+            {config.locale === 'en'
+              ? 'Unlock with your device PIN or biometrics'
+              : 'Разблокируйте PIN-кодом или биометрией'}
+          </span>
+          <button type="button" className="primary" onClick={() => void tryUnlock()}>
+            {config.locale === 'en' ? 'Unlock' : 'Разблокировать'}
+          </button>
+        </div>
+      ) : null}
       <header className="topbar">
         <div className="brand">
           <div className="logo">A</div>
@@ -1455,6 +1666,14 @@ export default function App(): React.JSX.Element {
           </button>
           <button type="button" className="icon-button" onClick={() => setScreen('settings')}>
             <Settings size={21} />
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={() => setMeetingOpen(true)}
+            title={config.locale === 'en' ? 'Meeting recording' : 'Запись встречи'}
+          >
+            <AudioLines size={20} />
           </button>
         </div>
       </header>
@@ -2236,6 +2455,96 @@ export default function App(): React.JSX.Element {
                   : `Фрагментов в индексе: ${knowledgeChunks}. Подходящие куски добавляются к ответу.`}
               </span>
             </div>
+            <div className="field">
+              <label>{config.locale === 'en' ? 'Web search' : 'Поиск в интернете'}</label>
+              <div className="sync-buttons">
+                <button
+                  type="button"
+                  className={config.searchEnabled ? 'primary compact' : 'ghost'}
+                  onClick={() => updateConfig({ searchEnabled: true })}
+                >
+                  {config.locale === 'en' ? 'On' : 'Включён'}
+                </button>
+                <button
+                  type="button"
+                  className={!config.searchEnabled ? 'primary compact' : 'ghost'}
+                  onClick={() => updateConfig({ searchEnabled: false })}
+                >
+                  {config.locale === 'en' ? 'Off' : 'Выключен'}
+                </button>
+              </div>
+              <span className="hint">
+                {config.locale === 'en'
+                  ? 'DuckDuckGo without an API key. Results are added to the answer.'
+                  : 'DuckDuckGo без API-ключа. Результаты добавляются к ответу.'}
+              </span>
+            </div>
+            <div className="field">
+              <label>{config.locale === 'en' ? 'Lock on launch' : 'Блокировка при запуске'}</label>
+              <div className="sync-buttons">
+                <button
+                  type="button"
+                  className={config.appLock ? 'primary compact' : 'ghost'}
+                  onClick={() => {
+                    void isAppLockAvailable().then((available) => {
+                      if (!available) {
+                        setError(
+                          config.locale === 'en'
+                            ? 'Set a PIN, pattern or biometrics on the phone first'
+                            : 'Сначала установите PIN, графический ключ или биометрию на телефоне'
+                        )
+                        return
+                      }
+                      updateConfig({ appLock: true })
+                    })
+                  }}
+                >
+                  {config.locale === 'en' ? 'On' : 'Включена'}
+                </button>
+                <button
+                  type="button"
+                  className={!config.appLock ? 'primary compact' : 'ghost'}
+                  onClick={() => updateConfig({ appLock: false })}
+                >
+                  {config.locale === 'en' ? 'Off' : 'Выключена'}
+                </button>
+              </div>
+              <span className="hint">
+                {config.locale === 'en'
+                  ? 'Requires an existing device PIN, pattern or biometrics. Takes effect on the next launch.'
+                  : 'Нужен установленный PIN, графический ключ или биометрия. Сработает при следующем запуске.'}
+              </span>
+            </div>
+            {backgroundSyncSupported() ? (
+              <div className="field">
+                <label>
+                  {config.locale === 'en'
+                    ? 'Background synchronization'
+                    : 'Синхронизация в фоне'}
+                </label>
+                <div className="sync-buttons">
+                  <button
+                    type="button"
+                    className={config.backgroundSync ? 'primary compact' : 'ghost'}
+                    onClick={() => updateConfig({ backgroundSync: true })}
+                  >
+                    {config.locale === 'en' ? 'On' : 'Включена'}
+                  </button>
+                  <button
+                    type="button"
+                    className={!config.backgroundSync ? 'primary compact' : 'ghost'}
+                    onClick={() => updateConfig({ backgroundSync: false })}
+                  >
+                    {config.locale === 'en' ? 'Off' : 'Выключена'}
+                  </button>
+                </div>
+                <span className="hint">
+                  {config.locale === 'en'
+                    ? 'Keeps the app process alive with a notification while MQTT sync is configured.'
+                    : 'Держит процесс приложения живым с уведомлением, пока настроен MQTT.'}
+                </span>
+              </div>
+            ) : null}
             <div className="settings-divider" />
                 {config.token ? (
                   <div className="connected-card">
@@ -2601,6 +2910,117 @@ export default function App(): React.JSX.Element {
                 <span className="model-name">Text (.txt)</span>
               </button>
             </div>
+            <div className="settings-divider" />
+            <label className="doc-prompt-label">
+              {config.locale === 'en'
+                ? 'Create a document from a prompt'
+                : 'Создать документ по запросу'}
+            </label>
+            <textarea
+              className="doc-prompt"
+              rows={3}
+              value={docPrompt}
+              placeholder={
+                config.locale === 'en'
+                  ? 'For example: a one-page project plan with milestones'
+                  : 'Например: план проекта на одну страницу с этапами'
+              }
+              onChange={(event) => setDocPrompt(event.target.value)}
+            />
+            <div className="sync-buttons">
+              {(['docx', 'xlsx', 'pdf'] as const).map((format) => (
+                <button
+                  key={format}
+                  type="button"
+                  className={docFormat === format ? 'primary compact' : 'ghost'}
+                  onClick={() => setDocFormat(format)}
+                >
+                  {format === 'docx' ? 'Word' : format === 'xlsx' ? 'Excel' : 'PDF'}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="primary"
+              disabled={!docPrompt.trim() || docBusy}
+              onClick={() => void generateDocument()}
+            >
+              {docBusy ? <Loader2 size={16} className="spin" /> : null}
+              {config.locale === 'en' ? 'Generate document' : 'Создать документ'}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {meetingOpen ? (
+        <div className="sheet-backdrop" onClick={() => setMeetingOpen(false)}>
+          <div className="model-sheet" onClick={(event) => event.stopPropagation()}>
+            <div className="sheet-grip" />
+            <div className="sheet-head">
+              <strong>{config.locale === 'en' ? 'Meeting recording' : 'Запись встречи'}</strong>
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => setMeetingOpen(false)}
+              >
+                <X size={20} />
+              </button>
+            </div>
+            <div className="meeting-timer">
+              {Math.floor(meetingSeconds / 60)
+                .toString()
+                .padStart(2, '0')}
+              :{(meetingSeconds % 60).toString().padStart(2, '0')}
+            </div>
+            <div className="sync-buttons">
+              {meetingRecording ? (
+                <button type="button" className="primary" onClick={() => void stopMeeting()}>
+                  {config.locale === 'en' ? 'Stop and transcribe' : 'Остановить и расшифровать'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={meetingBusy}
+                  onClick={() => void startMeeting()}
+                >
+                  {meetingBusy ? <Loader2 size={16} className="spin" /> : null}
+                  {config.locale === 'en' ? 'Start recording' : 'Начать запись'}
+                </button>
+              )}
+            </div>
+            {meetingStatus ? <span className="hint">{meetingStatus}</span> : null}
+            {meetingNotes ? (
+              <>
+                <textarea
+                  className="meeting-notes"
+                  rows={8}
+                  value={meetingNotes}
+                  onChange={(event) => setMeetingNotes(event.target.value)}
+                />
+                <div className="sync-buttons">
+                  <button
+                    type="button"
+                    className="ghost"
+                    onClick={() => void saveMeetingNotes('share')}
+                  >
+                    {config.locale === 'en' ? 'Share .md' : 'Поделиться .md'}
+                  </button>
+                  <button
+                    type="button"
+                    className="primary compact"
+                    onClick={() => void saveMeetingNotes('save')}
+                  >
+                    {config.locale === 'en' ? 'Save' : 'Сохранить'}
+                  </button>
+                </div>
+              </>
+            ) : null}
+            <span className="hint">
+              {config.locale === 'en'
+                ? 'Only the microphone is recorded. Audio is not kept after transcription.'
+                : 'Записывается микрофон. Аудио не сохраняется после расшифровки.'}
+            </span>
           </div>
         </div>
       ) : null}

@@ -696,6 +696,48 @@ button {
   box-shadow: 0 1px 4px rgba(70, 50, 30, 0.12);
 }
 
+.lock-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  background: var(--bg);
+  text-align: center;
+}
+
+.lock-logo {
+  width: 64px;
+  height: 64px;
+  display: grid;
+  place-items: center;
+  border-radius: 20px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 30px;
+  font-weight: 700;
+}
+
+.lock-screen strong {
+  font-size: 18px;
+}
+
+.lock-screen > span {
+  max-width: 280px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.lock-screen .primary {
+  width: auto;
+  padding: 12px 26px;
+}
+
 .update-banner {
   display: flex;
   align-items: center;
@@ -1284,6 +1326,38 @@ button {
   display: flex;
   gap: 8px;
   margin-top: 4px;
+}
+
+.doc-prompt-label {
+  display: block;
+  margin: 2px 0 6px;
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.doc-prompt,
+.meeting-notes {
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 13px;
+  resize: vertical;
+  outline: none;
+}
+
+.meeting-timer {
+  margin: 8px 0 4px;
+  color: var(--ink);
+  font-size: 34px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-align: center;
 }
 
 .sync-dialog {

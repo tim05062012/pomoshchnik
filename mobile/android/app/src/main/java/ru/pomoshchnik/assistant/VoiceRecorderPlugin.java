@@ -52,7 +52,7 @@ public class VoiceRecorderPlugin extends Plugin {
             recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
             recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
             recorder.setAudioSamplingRate(16000);
-            recorder.setAudioEncodingBitRate(64000);
+            recorder.setAudioEncodingBitRate(32000);
             recorder.setOutputFile(file.getAbsolutePath());
             recorder.prepare();
             recorder.start();

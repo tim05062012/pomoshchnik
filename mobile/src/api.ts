@@ -86,6 +86,9 @@ export interface Config {
   ttsEnabled: boolean
   ttsRate: number
   knowledgeEnabled: boolean
+  searchEnabled: boolean
+  appLock: boolean
+  backgroundSync: boolean
   insultGuard: boolean
   blockMinutes: number
 }
@@ -1028,6 +1031,9 @@ export function loadConfig(fallbackLocale: 'ru' | 'en'): Config {
           ? raw.ttsRate
           : 1,
       knowledgeEnabled: raw?.knowledgeEnabled === true,
+      searchEnabled: raw?.searchEnabled === true,
+      appLock: raw?.appLock === true,
+      backgroundSync: raw?.backgroundSync === true,
       insultGuard: raw?.insultGuard !== false,
       blockMinutes:
         typeof raw?.blockMinutes === 'number' &&
@@ -1070,6 +1076,9 @@ export function loadConfig(fallbackLocale: 'ru' | 'en'): Config {
       ttsEnabled: false,
       ttsRate: 1,
       knowledgeEnabled: false,
+      searchEnabled: false,
+      appLock: false,
+      backgroundSync: false,
       insultGuard: true,
       blockMinutes: 10
     }
