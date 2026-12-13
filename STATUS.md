@@ -1,6 +1,6 @@
 # Assistant — что уже сделано
 
-Актуальная версия: **0.7.1**  
+Актуальная версия: **0.7.2**  
 Платформы: **Windows** и **Android**  
 Репозиторий: https://github.com/tim05062012/pomoshchnik
 
@@ -14,7 +14,7 @@ Assistant — настольный и мобильный ИИ-помощник, 
 - Английский интерфейс по умолчанию, русский переключается в настройках.
 - Быстрая шторка моделей из шапки: поиск по всем провайдерам, выбор в один клик.
 - Глобальный хоткей Ctrl+Alt+A: показать и сфокусировать Assistant.
-- OAuth: ChatGPT Plus/Pro, Anthropic Claude Pro/Max, Qwen по коду устройства, OpenRouter (PKCE), OpenCode Go (подписка, API-ключ).
+- OAuth: ChatGPT Plus/Pro, Anthropic Claude Pro/Max, Qwen по коду устройства, OpenRouter (PKCE), OpenCode Go (подписка, API-ключ), GitHub Copilot (OAuth, подписка Copilot).
 - API-ключи: OpenAI, OpenRouter, OpenCode Go, DeepSeek, Gemini, Anthropic, Qwen/DashScope, Groq, Mistral, xAI, Together, Fireworks, Cerebras, Perplexity, Cohere, Moonshot/Kimi, Z.AI/GLM, MiniMax, Nebius, DeepInfra, Novita, Hyperbolic, Ollama, LM Studio, свой OpenAI-совместимый сервер.
 - У каждого провайдера отдельный профиль: ключ/токены, модель, base URL.
 - Показ лимитов OpenCode Go (5 часов / неделя / месяц).

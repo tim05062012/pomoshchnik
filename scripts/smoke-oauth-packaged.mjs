@@ -132,6 +132,15 @@ try {
   await page.screenshot({ path: path.join(screenshots, 'openrouter.png') })
   console.log('OpenRouter OAuth UI OK')
 
+  await select.selectOption('github-copilot')
+  await page.waitForTimeout(900)
+  const copilot = await page.locator('.oauth-signin').innerText()
+  if (!copilot.toLowerCase().includes('copilot')) {
+    throw new Error(`Copilot sign-in missing: ${copilot}`)
+  }
+  await page.screenshot({ path: path.join(screenshots, 'copilot.png') })
+  console.log('Copilot OAuth UI OK')
+
   await select.selectOption('openai')
   await page.waitForTimeout(900)
   if (!(await page.locator('.settings-modal input[type="password"]').count())) {

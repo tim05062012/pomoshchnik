@@ -37,6 +37,14 @@ export function providerHeaders(presetId: string): Record<string, string> | unde
       'User-Agent': 'Assistant/0.5.7'
     }
   }
+  if (presetId === 'github-copilot') {
+    return {
+      'Editor-Version': 'vscode/1.95.0',
+      'Copilot-Integration-Id': 'vscode-chat',
+      'User-Agent': 'GitHubCopilotChat/0.26.7',
+      'X-Initiator': 'user'
+    }
+  }
   return undefined
 }
 

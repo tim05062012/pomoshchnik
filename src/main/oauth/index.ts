@@ -10,6 +10,12 @@ import { beginAnthropicOAuth, completeAnthropicOAuth, refreshAnthropicOAuth } fr
 import { beginChatGptOAuth, cancelChatGptOAuth, refreshChatGptOAuth } from './chatgpt'
 import { beginQwenOAuth, cancelQwenPolling, refreshQwenOAuth, startQwenPolling } from './qwen'
 import { beginOpenRouterOAuth } from './openrouter'
+import {
+  beginCopilotOAuth,
+  cancelCopilotPolling,
+  refreshCopilotOAuth,
+  startCopilotPolling
+} from './copilot'
 import type {
   OAuthProviderId,
   OAuthStartResult,
@@ -91,6 +97,32 @@ export async function startOAuth(presetId: ProviderPresetId): Promise<OAuthStart
       return { ok: true, mode: 'browser', provider }
     }
 
+    if (preset.oauth === 'copilot') {
+      const device = await beginCopilotOAuth()
+      await shell.openExternal(device.verificationUri)
+      emit({ provider: 'copilot', state: 'pending' })
+      startCopilotPolling(
+        device,
+        (updated) => {
+          emit({
+            provider: 'copilot',
+            state: 'done',
+            email: updated.oauth?.email
+          })
+        },
+        (error) => {
+          emit({ provider: 'copilot', state: 'error', error: error.message })
+        }
+      )
+      return {
+        ok: true,
+        mode: 'device',
+        userCode: device.userCode,
+        verificationUri: device.verificationUri,
+        expiresIn: device.expiresIn
+      }
+    }
+
     if (preset.oauth === 'qwen') {
       const device = await beginQwenOAuth()
       await shell.openExternal(device.verificationUri)
@@ -161,6 +193,7 @@ export async function completeOAuth(
 export function cancelOAuth(provider: OAuthProviderId): void {
   if (provider === 'chatgpt') cancelChatGptOAuth()
   if (provider === 'qwen') cancelQwenPolling()
+  if (provider === 'copilot') cancelCopilotPolling()
   if (provider === 'anthropic') anthropicPending = null
   emit({ provider, state: 'error', error: 'Sign-in cancelled' })
 }
@@ -173,6 +206,7 @@ async function refreshTokens(
   if (preset.oauth === 'chatgpt') return refreshChatGptOAuth(tokens)
   if (preset.oauth === 'anthropic') return refreshAnthropicOAuth(tokens)
   if (preset.oauth === 'qwen') return refreshQwenOAuth(tokens)
+  if (preset.oauth === 'copilot') return refreshCopilotOAuth(tokens)
   return tokens
 }
 

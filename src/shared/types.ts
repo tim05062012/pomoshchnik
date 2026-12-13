@@ -68,6 +68,7 @@ export type ProviderPresetId =
   | 'openrouter'
   | 'openrouter-oauth'
   | 'opencode-go'
+  | 'github-copilot'
   | 'deepseek'
   | 'gemini'
   | 'anthropic'
@@ -92,7 +93,7 @@ export type ProviderPresetId =
   | 'lmstudio'
   | 'custom'
 
-export type OAuthProviderId = 'chatgpt' | 'anthropic' | 'qwen' | 'openrouter'
+export type OAuthProviderId = 'chatgpt' | 'anthropic' | 'qwen' | 'openrouter' | 'copilot'
 
 export interface OAuthTokens {
   accessToken: string

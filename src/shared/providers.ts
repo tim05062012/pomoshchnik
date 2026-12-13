@@ -173,6 +173,28 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     requiresKey: true
   },
   {
+    id: 'github-copilot',
+    name: 'GitHub Copilot (подписка)',
+    nameEn: 'GitHub Copilot (subscription)',
+    baseUrl: 'https://api.githubcopilot.com',
+    models: [
+      'gpt-4.1',
+      'gpt-4o',
+      'claude-3.5-sonnet',
+      'claude-sonnet-4',
+      'o3-mini',
+      'gemini-2.0-flash-001'
+    ],
+    keyUrl: 'https://github.com/features/copilot',
+    hint: 'Вход через GitHub-аккаунт с подпиской Copilot. API-ключ не нужен.',
+    hintEn: 'Sign in with a GitHub account that has a Copilot subscription. No API key.',
+    requiresKey: false,
+    oauth: 'copilot',
+    oauthNote: 'Экспериментально: используется OAuth GitHub Copilot.',
+    oauthNoteEn: 'Experimental: uses GitHub Copilot OAuth.',
+    protocol: 'openai'
+  },
+  {
     id: 'gemini',
     name: 'Google Gemini',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/',
