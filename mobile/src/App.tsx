@@ -666,16 +666,49 @@ export default function App(): React.JSX.Element {
     if (useCompanion) return companionChats
     return localChats.filter((chat) => chat.messages.length).map(toMeta)
   }, [useCompanion, companionChats, localChats])
+  const searchSnippets = useMemo(() => {
+    const query = chatQuery.trim().toLowerCase()
+    const snippets: Record<string, string> = {}
+    if (!query || useCompanion) return snippets
+    for (const chat of localChats) {
+      const message = chat.messages.find((item) =>
+        (item.content || '').toLowerCase().includes(query)
+      )
+      if (!message) continue
+      const index = message.content.toLowerCase().indexOf(query)
+      snippets[chat.id] = `…${message.content.slice(
+        Math.max(0, index - 30),
+        index + 70
+      )}…`
+    }
+    return snippets
+  }, [chatQuery, localChats, useCompanion])
+
   const visibleChats = useMemo(() => {
     const query = chatQuery.trim().toLowerCase()
-    const list = [...chats].sort((a, b) => {
-      const pinned = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))
-      return pinned || b.updatedAt - a.updatedAt
-    })
-    return query
-      ? list.filter((chat) => (chat.title || '').toLowerCase().includes(query))
-      : list
-  }, [chats, chatQuery])
+    const sort = (list: ConversationMeta[]): ConversationMeta[] =>
+      [...list].sort((a, b) => {
+        const pinned = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))
+        return pinned || b.updatedAt - a.updatedAt
+      })
+    if (!query) return sort(chats)
+    if (useCompanion) {
+      return sort(chats.filter((chat) => (chat.title || '').toLowerCase().includes(query)))
+    }
+    const matched = localChats
+      .filter((chat) => {
+        if (!chat.messages.length) return false
+        if ((chat.title || '').toLowerCase().includes(query)) return true
+        return chat.messages.some((message) => {
+          if ((message.content || '').toLowerCase().includes(query)) return true
+          return (message.attachments ?? []).some((item) =>
+            item.name.toLowerCase().includes(query)
+          )
+        })
+      })
+      .map(toMeta)
+    return sort(matched)
+  }, [chats, chatQuery, localChats, useCompanion])
 
   const persistLocal = (conversation: Conversation): void => {
     setLocalChats((previous) => {
@@ -2629,9 +2662,11 @@ export default function App(): React.JSX.Element {
                       {chat.title || t.newChat}
                     </span>
                     <small>
-                      {new Date(chat.updatedAt).toLocaleDateString(
-                        config.locale === 'en' ? 'en-US' : 'ru-RU'
-                      )}
+                      {searchSnippets[chat.id]
+                        ? searchSnippets[chat.id]
+                        : new Date(chat.updatedAt).toLocaleDateString(
+                            config.locale === 'en' ? 'en-US' : 'ru-RU'
+                          )}
                     </small>
                   </button>
                   {!useCompanion ? (

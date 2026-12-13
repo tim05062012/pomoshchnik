@@ -160,6 +160,24 @@ export function applyDeletions(
   })
 }
 
+function mergeConversation(local: Conversation, remote: Conversation): Conversation {
+  const messages = new Map(local.messages.map((message) => [message.id, message]))
+  for (const message of remote.messages) {
+    if (!messages.has(message.id)) messages.set(message.id, message)
+  }
+  const merged = [...messages.values()].sort((a, b) => a.createdAt - b.createdAt)
+  const base = remote.updatedAt > local.updatedAt ? remote : local
+  return {
+    ...base,
+    title: base.title || local.title || remote.title,
+    pinned: Boolean(local.pinned || remote.pinned),
+    blockedUntil: Math.max(local.blockedUntil ?? 0, remote.blockedUntil ?? 0) || undefined,
+    updatedAt: Math.max(local.updatedAt, remote.updatedAt),
+    messageCount: merged.length,
+    messages: merged
+  }
+}
+
 export function mergeConversations(
   local: Conversation[],
   remote: Conversation[]
@@ -168,13 +186,10 @@ export function mergeConversations(
   for (const conversation of local) byId.set(conversation.id, conversation)
   for (const conversation of remote) {
     const existing = byId.get(conversation.id)
-    if (!existing) {
-      byId.set(conversation.id, conversation)
-      continue
-    }
-    if (conversation.updatedAt > existing.updatedAt) {
-      byId.set(conversation.id, conversation)
-    }
+    byId.set(
+      conversation.id,
+      existing ? mergeConversation(existing, conversation) : conversation
+    )
   }
   return [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt)
 }

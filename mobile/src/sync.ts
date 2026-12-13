@@ -125,6 +125,25 @@ export async function authenticate(
   }
 }
 
+function mergeOne(local: Conversation, remote: Conversation): Conversation {
+  const messages = new Map(local.messages.map((message) => [message.id, message]))
+  for (const message of remote.messages) {
+    if (!messages.has(message.id)) messages.set(message.id, message)
+  }
+  const list = [...messages.values()].sort((a, b) => a.createdAt - b.createdAt)
+  const base = (remote.updatedAt ?? 0) > (local.updatedAt ?? 0) ? remote : local
+  return {
+    ...base,
+    title: base.title || local.title || remote.title,
+    pinned: Boolean(local.pinned || remote.pinned),
+    blockedUntil:
+      Math.max(local.blockedUntil ?? 0, remote.blockedUntil ?? 0) || undefined,
+    updatedAt: Math.max(local.updatedAt ?? 0, remote.updatedAt ?? 0),
+    messageCount: list.length,
+    messages: list
+  }
+}
+
 function mergeConversations(
   local: Conversation[],
   remote: Conversation[]
@@ -133,9 +152,7 @@ function mergeConversations(
   for (const conversation of local) byId.set(conversation.id, conversation)
   for (const conversation of remote) {
     const existing = byId.get(conversation.id)
-    if (!existing || (conversation.updatedAt ?? 0) > (existing.updatedAt ?? 0)) {
-      byId.set(conversation.id, conversation)
-    }
+    byId.set(conversation.id, existing ? mergeOne(existing, conversation) : conversation)
   }
   return [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt)
 }

@@ -149,14 +149,31 @@ function applyDeletions(
   })
 }
 
+function mergeOne(local: Conversation, remote: Conversation): Conversation {
+  const messages = new Map(local.messages.map((message) => [message.id, message]))
+  for (const message of remote.messages) {
+    if (!messages.has(message.id)) messages.set(message.id, message)
+  }
+  const list = [...messages.values()].sort((a, b) => a.createdAt - b.createdAt)
+  const base = (remote.updatedAt ?? 0) > (local.updatedAt ?? 0) ? remote : local
+  return {
+    ...base,
+    title: base.title || local.title || remote.title,
+    pinned: Boolean(local.pinned || remote.pinned),
+    blockedUntil:
+      Math.max(local.blockedUntil ?? 0, remote.blockedUntil ?? 0) || undefined,
+    updatedAt: Math.max(local.updatedAt ?? 0, remote.updatedAt ?? 0),
+    messageCount: list.length,
+    messages: list
+  }
+}
+
 function merge(local: Conversation[], remote: Conversation[]): Conversation[] {
   const byId = new Map<string, Conversation>()
   for (const conversation of local) byId.set(conversation.id, conversation)
   for (const conversation of remote) {
     const existing = byId.get(conversation.id)
-    if (!existing || (conversation.updatedAt ?? 0) > (existing.updatedAt ?? 0)) {
-      byId.set(conversation.id, conversation)
-    }
+    byId.set(conversation.id, existing ? mergeOne(existing, conversation) : conversation)
   }
   return [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt)
 }
@@ -553,8 +570,6 @@ export class MqttSync {
     if (!remote) return
     const payload = await this.complete(remote)
     if (!payload) return
-    const localUpdated = this.getConfig().mqttUpdatedAt ?? 0
-    if (payload.updatedAt <= localUpdated && this.getConversations().length) return
     const deleted = mergeDeleted(this.getConfig().deletedChats, payload.deleted)
     const merged = applyDeletions(
       merge(this.getConversations(), payload.conversations as Conversation[]),

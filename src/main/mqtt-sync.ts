@@ -368,9 +368,6 @@ async function autoApplyRemote(device: string): Promise<void> {
   const settings = getSettings()
   const localUpdated = settings.sync.localUpdatedAt ?? 0
   if (contentHash(payload) === lastPublishedContent) return
-  // A fresh device may have just published an empty snapshot; real remote
-  // chats must still land on it even though their timestamp is older.
-  if (payload.updatedAt <= localUpdated && localConversations().length) return
   const local = snapshot(localUpdated)
   const deleted = mergeDeleted(local.deleted, payload.deleted)
   const merged = applyDeletions(

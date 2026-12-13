@@ -1,4 +1,12 @@
-import { app, BrowserWindow, desktopCapturer, Menu, session, shell } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  desktopCapturer,
+  globalShortcut,
+  Menu,
+  session,
+  shell
+} from 'electron'
 import type { MenuItemConstructorOptions } from 'electron'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -173,6 +181,16 @@ if (!gotLock) {
 
     registerIpc()
     createWindow()
+    globalShortcut.register('CommandOrControl+Alt+A', () => {
+      const win = BrowserWindow.getAllWindows()[0]
+      if (!win) {
+        createWindow()
+        return
+      }
+      if (win.isMinimized()) win.restore()
+      win.show()
+      win.focus()
+    })
     initUpdater()
 
     const settings = getSettings()
@@ -198,6 +216,10 @@ if (!gotLock) {
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
     })
+  })
+
+  app.on('will-quit', () => {
+    globalShortcut.unregisterAll()
   })
 
   app.on('window-all-closed', () => {
