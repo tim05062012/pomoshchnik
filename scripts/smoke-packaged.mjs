@@ -324,6 +324,15 @@ try {
   }
   console.log('agent plugin install OK')
 
+  const pluginStatusesAfterCalc = await page.evaluate(() =>
+    window.api.setPluginState({ id: 'calculator', installed: true, enabled: true })
+  )
+  const calculator = pluginStatusesAfterCalc.find((status) => status.id === 'calculator')
+  if (!calculator?.connected) {
+    throw new Error('Calculator plugin did not start')
+  }
+  console.log('calculator plugin OK')
+
   await page.fill('.composer-input', 'Добавь MCP сервер')
   await page.click('.send-button')
   await page.waitForFunction(

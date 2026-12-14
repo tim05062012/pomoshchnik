@@ -1,12 +1,16 @@
 import { useEffect, useState } from 'react'
 import {
+  Bitcoin,
   BookOpen,
+  Calculator,
   CalendarDays,
   Check,
+  Clock,
   Cloud,
   CloudSun,
   Coins,
   Database,
+  Ruler,
   FolderOpen,
   Globe,
   Info,
@@ -80,7 +84,12 @@ const PLUGIN_ICONS = {
   weather: CloudSun,
   currency: Coins,
   wikipedia: BookOpen,
-  calendar: CalendarDays
+  calendar: CalendarDays,
+  calculator: Calculator,
+  clock: Clock,
+  crypto: Bitcoin,
+  ruler: Ruler,
+  text: Type
 } as const
 
 export function SettingsModal({

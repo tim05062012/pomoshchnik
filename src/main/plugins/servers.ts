@@ -1,4 +1,5 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { randomInt, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 
 function textResult(text: string, isError = false): {
@@ -344,6 +345,409 @@ function createHolidaysServer(): McpServer {
   return server
 }
 
+function evaluateExpression(input: string): number {
+  const tokens = input
+    .replace(/\s+/g, '')
+    .match(/\d+(?:\.\d+)?|\.\d+|[a-zA-Z]+|[+\-*/%^()]/g)
+  if (!tokens || !tokens.length) throw new Error('Empty expression')
+  let index = 0
+  const peek = (): string | undefined => tokens[index]
+  const next = (): string => tokens[index++]
+
+  const parseExpression = (): number => {
+    let value = parseTerm()
+    while (peek() === '+' || peek() === '-') {
+      const op = next()
+      const right = parseTerm()
+      value = op === '+' ? value + right : value - right
+    }
+    return value
+  }
+  const parseTerm = (): number => {
+    let value = parsePower()
+    while (peek() === '*' || peek() === '/' || peek() === '%') {
+      const op = next()
+      const right = parsePower()
+      if ((op === '/' || op === '%') && right === 0) throw new Error('Division by zero')
+      value = op === '*' ? value * right : op === '/' ? value / right : value % right
+    }
+    return value
+  }
+  const parsePower = (): number => {
+    let value = parseUnary()
+    if (peek() === '^') {
+      next()
+      value = Math.pow(value, parsePower())
+    }
+    return value
+  }
+  const parseUnary = (): number => {
+    if (peek() === '-') {
+      next()
+      return -parseUnary()
+    }
+    if (peek() === '+') {
+      next()
+      return parseUnary()
+    }
+    return parsePrimary()
+  }
+  const parsePrimary = (): number => {
+    const token = next()
+    if (token === undefined) throw new Error('Unexpected end of expression')
+    if (token === '(') {
+      const value = parseExpression()
+      if (next() !== ')') throw new Error('Missing closing parenthesis')
+      return value
+    }
+    if (/^[a-zA-Z]+$/.test(token)) {
+      const lower = token.toLowerCase()
+      if (lower === 'pi') return Math.PI
+      if (lower === 'e') return Math.E
+      if (next() !== '(') throw new Error(`Function ${token} needs parentheses`)
+      const argument = parseExpression()
+      if (next() !== ')') throw new Error('Missing closing parenthesis')
+      switch (lower) {
+        case 'sqrt':
+          return Math.sqrt(argument)
+        case 'abs':
+          return Math.abs(argument)
+        case 'sin':
+          return Math.sin(argument)
+        case 'cos':
+          return Math.cos(argument)
+        case 'tan':
+          return Math.tan(argument)
+        case 'log':
+          return Math.log(argument)
+        case 'log10':
+          return Math.log10(argument)
+        case 'round':
+          return Math.round(argument)
+        case 'floor':
+          return Math.floor(argument)
+        case 'ceil':
+          return Math.ceil(argument)
+        default:
+          throw new Error(`Unknown function ${token}`)
+      }
+    }
+    const value = Number(token)
+    if (!Number.isFinite(value)) throw new Error(`Unknown token ${token}`)
+    return value
+  }
+
+  const result = parseExpression()
+  if (index !== tokens.length) throw new Error('Unexpected token')
+  if (!Number.isFinite(result)) throw new Error('Result is not a finite number')
+  return result
+}
+
+function createCalculatorServer(): McpServer {
+  const server = new McpServer({ name: 'calculator', version: '1.0.0' })
+  server.registerTool(
+    'calculate',
+    {
+      title: 'Calculator',
+      description:
+        'Evaluate a math expression. Supports + - * / % ^, parentheses, pi, e, sqrt, abs, sin, cos, tan, log, log10, round, floor, ceil.',
+      inputSchema: {
+        expression: z.string().describe('Example: (2+3)*4 or sqrt(144)')
+      }
+    },
+    async ({ expression }) => {
+      try {
+        const result = evaluateExpression(expression)
+        return textResult(`${expression.trim()} = ${result}`)
+      } catch (error) {
+        return textResult(
+          `Calculation error: ${error instanceof Error ? error.message : String(error)}`,
+          true
+        )
+      }
+    }
+  )
+  server.registerTool(
+    'random_number',
+    {
+      title: 'Random number',
+      description: 'Return a random integer between min and max inclusive.',
+      inputSchema: {
+        min: z.number().optional().describe('Minimum, default 1'),
+        max: z.number().optional().describe('Maximum, default 100')
+      }
+    },
+    async ({ min, max }) => {
+      const low = Math.ceil(min ?? 1)
+      const high = Math.floor(max ?? 100)
+      if (high < low) return textResult('Maximum must be greater than minimum', true)
+      return textResult(`Random number: ${randomInt(low, high + 1)}`)
+    }
+  )
+  return server
+}
+
+function createDateTimeServer(): McpServer {
+  const server = new McpServer({ name: 'datetime', version: '1.0.0' })
+  server.registerTool(
+    'get_current_time',
+    {
+      title: 'Current date and time',
+      description:
+        'Return current date and time. Optional timeZone is an IANA name such as Europe/Moscow or America/New_York.',
+      inputSchema: {
+        timeZone: z.string().optional().describe('IANA time zone, default system zone')
+      }
+    },
+    async ({ timeZone }) => {
+      const now = new Date()
+      const zone = timeZone?.trim() || Intl.DateTimeFormat().resolvedOptions().timeZone
+      try {
+        const formatted = new Intl.DateTimeFormat('ru-RU', {
+          timeZone: zone,
+          dateStyle: 'full',
+          timeStyle: 'long'
+        }).format(now)
+        return textResult(
+          `${formatted}\nЧасовой пояс: ${zone}\nUTC: ${now.toISOString()}`
+        )
+      } catch {
+        return textResult(`Unknown time zone: ${zone}`, true)
+      }
+    }
+  )
+  return server
+}
+
+const COIN_ALIASES: Record<string, string> = {
+  btc: 'bitcoin',
+  eth: 'ethereum',
+  sol: 'solana',
+  ton: 'the-open-network',
+  xrp: 'ripple',
+  ada: 'cardano',
+  doge: 'dogecoin',
+  usdt: 'tether',
+  bnb: 'binancecoin'
+}
+
+function createCryptoServer(): McpServer {
+  const server = new McpServer({ name: 'crypto', version: '1.0.0' })
+  server.registerTool(
+    'get_crypto_price',
+    {
+      title: 'Crypto prices',
+      description:
+        'Get cryptocurrency prices from CoinGecko. Use ids like bitcoin, ethereum or tickers like btc, eth.',
+      inputSchema: {
+        coins: z
+          .array(z.string())
+          .optional()
+          .describe('Coins, default bitcoin and ethereum'),
+        currencies: z
+          .array(z.string())
+          .optional()
+          .describe('Fiat currencies, default usd and rub')
+      }
+    },
+    async ({ coins, currencies }) => {
+      try {
+        const ids = (coins?.length ? coins : ['bitcoin', 'ethereum']).map(
+          (coin) => COIN_ALIASES[coin.toLowerCase()] ?? coin.toLowerCase()
+        )
+        const vs = (currencies?.length ? currencies : ['usd', 'rub']).map((code) =>
+          code.toLowerCase()
+        )
+        const data = await getJson(
+          `https://api.coingecko.com/api/v3/simple/price?ids=${ids.join(
+            ','
+          )}&vs_currencies=${vs.join(',')}&include_24hr_change=true`
+        )
+        const lines = ['Crypto prices (CoinGecko):']
+        for (const id of ids) {
+          const item = data?.[id]
+          if (!item) {
+            lines.push(`${id}: not found`)
+            continue
+          }
+          const values = vs
+            .map((code) => {
+              const price = item[code]
+              if (price === undefined) return null
+              const change = item[`${code}_24h_change`]
+              return `${code.toUpperCase()} ${Number(price).toLocaleString('ru-RU', {
+                maximumFractionDigits: 8
+              })}${change !== undefined ? ` (${Number(change).toFixed(2)}%)` : ''}`
+            })
+            .filter(Boolean)
+          lines.push(`${id}: ${values.join(', ')}`)
+        }
+        return textResult(lines.join('\n'))
+      } catch (error) {
+        return textResult(
+          `Could not get crypto prices: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+          true
+        )
+      }
+    }
+  )
+  return server
+}
+
+const LENGTH: Record<string, number> = {
+  m: 1,
+  km: 1000,
+  cm: 0.01,
+  mm: 0.001,
+  mi: 1609.344,
+  mile: 1609.344,
+  ft: 0.3048,
+  in: 0.0254,
+  yd: 0.9144
+}
+const MASS: Record<string, number> = {
+  kg: 1,
+  g: 0.001,
+  t: 1000,
+  lb: 0.45359237,
+  oz: 0.028349523125
+}
+const VOLUME: Record<string, number> = {
+  l: 1,
+  ml: 0.001,
+  m3: 1000,
+  gal: 3.785411784,
+  cup: 0.2365882365
+}
+
+function createUnitsServer(): McpServer {
+  const server = new McpServer({ name: 'units', version: '1.0.0' })
+  server.registerTool(
+    'convert_units',
+    {
+      title: 'Unit converter',
+      description:
+        'Convert length (m, km, cm, mm, mi, ft, in, yd), mass (kg, g, t, lb, oz), volume (l, ml, m3, gal, cup) or temperature (c, f, k).',
+      inputSchema: {
+        value: z.number().describe('Value to convert'),
+        from: z.string().describe('Source unit'),
+        to: z.string().describe('Target unit')
+      }
+    },
+    async ({ value, from, to }) => {
+      const source = from.toLowerCase()
+      const target = to.toLowerCase()
+      const temperature = ['c', 'f', 'k', '°c', '°f']
+      if (temperature.includes(source) || temperature.includes(target)) {
+        const celsius =
+          source === 'c' || source === '°c'
+            ? value
+            : source === 'f' || source === '°f'
+              ? (value - 32) * (5 / 9)
+              : value - 273.15
+        const result =
+          target === 'c' || target === '°c'
+            ? celsius
+            : target === 'f' || target === '°f'
+              ? celsius * (9 / 5) + 32
+              : celsius + 273.15
+        return textResult(`${value} ${from} = ${result.toFixed(4)} ${to}`)
+      }
+      for (const table of [LENGTH, MASS, VOLUME]) {
+        if (table[source] && table[target]) {
+          const result = (value * table[source]) / table[target]
+          return textResult(`${value} ${from} = ${result.toFixed(6)} ${to}`)
+        }
+      }
+      return textResult(`Unsupported units: ${from} → ${to}`, true)
+    }
+  )
+  return server
+}
+
+function createTextToolsServer(): McpServer {
+  const server = new McpServer({ name: 'texttools', version: '1.0.0' })
+  server.registerTool(
+    'text_stats',
+    {
+      title: 'Text statistics',
+      description: 'Count characters, words, lines and estimate reading time.',
+      inputSchema: { text: z.string().describe('Text to analyse') }
+    },
+    async ({ text }) => {
+      const characters = [...text].length
+      const withoutSpaces = text.replace(/\s/g, '').length
+      const words = text.trim() ? text.trim().split(/\s+/).length : 0
+      const lines = text ? text.split(/\r?\n/).length : 0
+      const sentences = text.trim()
+        ? text.split(/[.!?…]+/).filter((part) => part.trim()).length
+        : 0
+      const minutes = Math.max(1, Math.ceil(words / 200))
+      return textResult(
+        `Символов: ${characters}\nБез пробелов: ${withoutSpaces}\nСлов: ${words}\nСтрок: ${lines}\nПредложений: ${sentences}\nВремя чтения: ~${minutes} мин.`
+      )
+    }
+  )
+  server.registerTool(
+    'base64',
+    {
+      title: 'Base64',
+      description: 'Encode text to Base64 or decode Base64 back to text.',
+      inputSchema: {
+        text: z.string().describe('Text or Base64 string'),
+        mode: z.enum(['encode', 'decode']).describe('encode or decode')
+      }
+    },
+    async ({ text, mode }) => {
+      try {
+        if (mode === 'encode') {
+          return textResult(Buffer.from(text, 'utf8').toString('base64'))
+        }
+        return textResult(Buffer.from(text, 'base64').toString('utf8'))
+      } catch (error) {
+        return textResult(
+          `Base64 error: ${error instanceof Error ? error.message : String(error)}`,
+          true
+        )
+      }
+    }
+  )
+  server.registerTool(
+    'generate_password',
+    {
+      title: 'Password generator',
+      description: 'Generate a strong random password. The password is not stored anywhere.',
+      inputSchema: {
+        length: z.number().min(8).max(128).optional().describe('Length, default 20'),
+        symbols: z.boolean().optional().describe('Include symbols, default true')
+      }
+    },
+    async ({ length, symbols }) => {
+      const size = Math.round(length ?? 20)
+      const alphabet =
+        'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789' +
+        (symbols === false ? '' : '!@#$%^&*()-_=+[]{}:,.?')
+      let password = ''
+      for (let index = 0; index < size; index++) {
+        password += alphabet[randomInt(0, alphabet.length)]
+      }
+      return textResult(`Пароль (${size} символов): ${password}`)
+    }
+  )
+  server.registerTool(
+    'generate_uuid',
+    {
+      title: 'UUID',
+      description: 'Generate a random UUID v4.',
+      inputSchema: {}
+    },
+    async () => textResult(randomUUID())
+  )
+  return server
+}
+
 export function createPluginServer(id: string): McpServer {
   switch (id) {
     case 'weather':
@@ -354,6 +758,16 @@ export function createPluginServer(id: string): McpServer {
       return createWikipediaServer()
     case 'holidays':
       return createHolidaysServer()
+    case 'calculator':
+      return createCalculatorServer()
+    case 'datetime':
+      return createDateTimeServer()
+    case 'crypto':
+      return createCryptoServer()
+    case 'units':
+      return createUnitsServer()
+    case 'texttools':
+      return createTextToolsServer()
     default:
       throw new Error(`Unknown plugin: ${id}`)
   }

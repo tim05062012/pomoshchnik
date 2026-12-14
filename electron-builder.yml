@@ -14,7 +14,12 @@ win:
     - target: nsis
       arch:
         - x64
+    - target: portable
+      arch:
+        - x64
   artifactName: Assistant-Setup-${version}.${ext}
+portable:
+  artifactName: Assistant-Portable-${version}.${ext}
 extraResources:
   - from: build/icon.png
     to: icon.png
