@@ -68,6 +68,16 @@ const api = {
     provider: ProviderSettings
   ): Promise<Record<string, { percent: number; status: string; resetsAt?: string }> | null> =>
     ipcRenderer.invoke('settings:opencodeUsage', provider),
+  getUsageStats: (
+    model: string
+  ): Promise<{
+    chats: number
+    messages: number
+    inputTokens: number
+    outputTokens: number
+    cost: number
+    model: string
+  }> => ipcRenderer.invoke('stats:usage', model),
   listModelDetails: (
     provider: ProviderSettings,
     locale: 'ru' | 'en' = 'ru'
@@ -180,6 +190,13 @@ const api = {
     ipcRenderer.invoke('conversations:rename', { id, title }),
   pinConversation: (id: string, pinned: boolean): Promise<ConversationMeta | null> =>
     ipcRenderer.invoke('conversations:pin', { id, pinned }),
+  updateConversationMeta: (payload: {
+    id: string
+    folder?: string
+    tags?: string[]
+    archived?: boolean
+  }): Promise<ConversationMeta | null> =>
+    ipcRenderer.invoke('conversations:meta', payload),
   exportConversation: (
     id: string,
     format: 'docx' | 'pdf'

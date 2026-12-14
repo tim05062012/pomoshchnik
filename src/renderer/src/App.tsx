@@ -33,6 +33,7 @@ import { Logo } from './components/Logo'
 import { MeetingRecorder } from './components/MeetingRecorder'
 import { MessageBubble } from './components/MessageBubble'
 import { ModelSheet } from './components/ModelSheet'
+import { ChatMetaDialog } from './components/ChatMetaDialog'
 import { Onboarding } from './components/Onboarding'
 import { SettingsModal } from './components/SettingsModal'
 import { Sidebar } from './components/Sidebar'
@@ -75,6 +76,7 @@ export default function App(): React.JSX.Element {
   const [showOnboarding, setShowOnboarding] = useState(false)
   const [syncChoice, setSyncChoice] = useState<SyncChoiceState | null>(null)
   const [showModels, setShowModels] = useState(false)
+  const [metaTarget, setMetaTarget] = useState<ConversationMeta | null>(null)
   const [showSettings, setShowSettings] = useState(false)
   const [showTemplates, setShowTemplates] = useState(false)
   const [showFiles, setShowFiles] = useState(false)
@@ -717,6 +719,7 @@ export default function App(): React.JSX.Element {
           onNew={newChat}
           onDelete={(id) => void deleteConversation(id)}
           onPin={(id, pinned) => void pinConversation(id, pinned)}
+          onMeta={(conversation) => setMetaTarget(conversation)}
           onSettings={() => setShowSettings(true)}
           onTemplates={() => setShowTemplates(true)}
           onFiles={() => setShowFiles(true)}
@@ -876,6 +879,19 @@ export default function App(): React.JSX.Element {
 
         {showOnboarding && settings ? (
           <Onboarding settings={settings} onDone={handleOnboardingDone} />
+        ) : null}
+
+        {metaTarget ? (
+          <ChatMetaDialog
+            conversation={metaTarget}
+            onClose={() => setMetaTarget(null)}
+            onSaved={(meta) => {
+              setConversations((previous) =>
+                previous.map((item) => (item.id === meta.id ? meta : item))
+              )
+              setMetaTarget(null)
+            }}
+          />
         ) : null}
 
         {showModels && settings ? (

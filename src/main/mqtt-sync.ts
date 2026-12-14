@@ -18,6 +18,7 @@ import {
   mergeDeleted,
   type SyncPayload
 } from './sync'
+import { hydrateConversations, serializeConversations } from './sync-attachments'
 import type { SyncChoiceState, SyncDevice, SyncStatus } from '../shared/types'
 
 const CHUNK_SIZE = 90_000
@@ -129,11 +130,25 @@ function decrypt(value: string, key: Buffer): string {
 
 /** Hash of what actually matters, without timestamps. */
 function contentHash(payload: SyncPayload): string {
+  const conversations = payload.conversations.map((conversation) => ({
+    ...conversation,
+    messages: conversation.messages.map((message) => ({
+      ...message,
+      attachments: message.attachments?.map((attachment) => ({
+        name: attachment.name,
+        mime: attachment.mime,
+        kind: attachment.kind,
+        dataUrl: attachment.dataUrl,
+        text: attachment.text,
+        extractedText: attachment.extractedText
+      }))
+    }))
+  }))
   return createHash('sha256')
     .update(
       JSON.stringify({
         prefs: payload.prefs,
-        conversations: payload.conversations,
+        conversations,
         deleted: payload.deleted ?? {}
       })
     )
@@ -261,10 +276,14 @@ async function doPublish(force: boolean, updatedAt?: number): Promise<void> {
   const { topic, key } = derive(code)
   try {
     const payload = snapshot(updatedAt)
-    const hash = contentHash(payload)
+    const wire: SyncPayload = {
+      ...payload,
+      conversations: serializeConversations(payload.conversations)
+    }
+    const hash = contentHash(wire)
     if (!force && hash === lastPublishedContent) return
     const id = deviceId()
-    const encrypted = encrypt(JSON.stringify(payload), key)
+    const encrypted = encrypt(JSON.stringify(wire), key)
     const chunks: string[] = []
     for (let index = 0; index < encrypted.length; index += CHUNK_SIZE) {
       chunks.push(encrypted.slice(index, index + CHUNK_SIZE))
@@ -308,7 +327,9 @@ function publishSnapshot(force = false, updatedAt?: number): Promise<void> {
 function applyPayload(payload: SyncPayload, replace: boolean): void {
   const settings = getSettings()
   const deleted = mergeDeleted(settings.sync.deletedChats, payload.deleted)
-  const conversations = applyDeletions(payload.conversations, deleted)
+  const conversations = hydrateConversations(
+    applyDeletions(payload.conversations, deleted)
+  )
   if (replace) {
     replaceConversations(conversations)
   } else {

@@ -49,6 +49,7 @@ import { PLUGIN_CATALOG } from '../../../shared/plugins'
 import { errorText } from '../utils'
 import { useI18n } from '../i18n'
 import { ProviderFields } from './ProviderFields'
+import { UsagePanel } from './UsagePanel'
 
 type Tab =
   | 'model'
@@ -790,6 +791,7 @@ export function SettingsModal({
                     'Блокировка необратима. Единственный способ — заранее выключить защиту, тогда помощник не сможет блокировать чаты.'
                   )}
                 </div>
+                <UsagePanel model={settings.provider.model} />
               </section>
             ) : null}
 

@@ -18,6 +18,7 @@ import {
   rewindToMessage,
   searchConversations,
   setPinned,
+  updateConversation,
 } from './store'
 import {
   abortAgentRun,
@@ -28,6 +29,7 @@ import {
 import { exportConversation } from './chat-export'
 import { captureScreen, listWorkspaceTree, previewFile, transcribeAudio, trashFile } from './files'
 import { saveMeeting, summarizeMeeting } from './meetings'
+import { getUsageStats } from './usage'
 import {
   getSyncStatus,
   loginCloudAccount,
@@ -221,6 +223,7 @@ export function registerIpc(): void {
   ipcMain.handle('settings:opencodeUsage', (_event, provider: ProviderSettings) =>
     getOpencodeUsage(provider)
   )
+  ipcMain.handle('stats:usage', (_event, model: string) => getUsageStats(model))
 
   ipcMain.handle('sync:status', () =>
     getSettings().sync.mode === 'mqtt' ? getMqttStatus() : getSyncStatus()
@@ -438,6 +441,18 @@ export function registerIpc(): void {
     'conversations:pin',
     (_event, payload: { id: string; pinned: boolean }) =>
       setPinned(payload.id, payload.pinned)
+  )
+  ipcMain.handle(
+    'conversations:meta',
+    (
+      _event,
+      payload: {
+        id: string
+        folder?: string
+        tags?: string[]
+        archived?: boolean
+      }
+    ) => updateConversation(payload.id, payload)
   )
   ipcMain.handle(
     'conversations:export',

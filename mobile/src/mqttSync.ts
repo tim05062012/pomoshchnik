@@ -149,10 +149,27 @@ function applyDeletions(
   })
 }
 
+function mergeMessage(
+  local: Conversation['messages'][number],
+  remote: Conversation['messages'][number]
+): Conversation['messages'][number] {
+  const byKey = new Map<string, NonNullable<Conversation['messages'][number]['attachments']>[number]>()
+  for (const item of [...(local.attachments ?? []), ...(remote.attachments ?? [])]) {
+    const key = `${item.name}|${(item as { dataUrl?: string }).dataUrl ?? ''}|${(
+      (item as { text?: string }).text ?? ''
+    ).slice(0, 64)}`
+    if (!byKey.has(key)) byKey.set(key, item)
+  }
+  const attachments = [...byKey.values()]
+  const base = (remote.content?.length ?? 0) >= (local.content?.length ?? 0) ? remote : local
+  return { ...base, attachments: attachments.length ? attachments : undefined }
+}
+
 function mergeOne(local: Conversation, remote: Conversation): Conversation {
   const messages = new Map(local.messages.map((message) => [message.id, message]))
   for (const message of remote.messages) {
-    if (!messages.has(message.id)) messages.set(message.id, message)
+    const existing = messages.get(message.id)
+    messages.set(message.id, existing ? mergeMessage(existing, message) : message)
   }
   const list = [...messages.values()].sort((a, b) => a.createdAt - b.createdAt)
   const base = (remote.updatedAt ?? 0) > (local.updatedAt ?? 0) ? remote : local
@@ -162,6 +179,9 @@ function mergeOne(local: Conversation, remote: Conversation): Conversation {
     pinned: Boolean(local.pinned || remote.pinned),
     blockedUntil:
       Math.max(local.blockedUntil ?? 0, remote.blockedUntil ?? 0) || undefined,
+    folder: base.folder ?? local.folder ?? remote.folder,
+    tags: [...new Set([...(local.tags ?? []), ...(remote.tags ?? [])])],
+    archived: Boolean(base.archived ?? local.archived ?? remote.archived),
     updatedAt: Math.max(local.updatedAt ?? 0, remote.updatedAt ?? 0),
     messageCount: list.length,
     messages: list

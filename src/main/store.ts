@@ -31,7 +31,10 @@ function toMeta(conv: Conversation): ConversationMeta {
     updatedAt: conv.updatedAt,
     messageCount: conv.messages.length,
     pinned: Boolean(conv.pinned),
-    blockedUntil
+    blockedUntil,
+    folder: conv.folder,
+    tags: conv.tags,
+    archived: Boolean(conv.archived)
   }
 }
 
@@ -55,6 +58,11 @@ function readConversation(id: string): Conversation | null {
         typeof data.blockedUntil === 'number' && data.blockedUntil > Date.now()
           ? data.blockedUntil
           : undefined,
+      folder: typeof data.folder === 'string' ? data.folder : undefined,
+      tags: Array.isArray(data.tags)
+        ? data.tags.filter((tag): tag is string => typeof tag === 'string')
+        : undefined,
+      archived: Boolean(data.archived),
       messages: data.messages
     }
   } catch {
@@ -228,7 +236,12 @@ export function appendMessage(
 
 export function updateConversation(
   conversationId: string,
-  patch: Partial<Pick<Conversation, 'title' | 'messages'>>
+  patch: Partial<
+    Pick<
+      Conversation,
+      'title' | 'messages' | 'folder' | 'tags' | 'archived' | 'pinned'
+    >
+  >
 ): ConversationMeta | null {
   const conv = readConversation(conversationId)
   if (!conv) return null
@@ -239,6 +252,18 @@ export function updateConversation(
     conv.messages = patch.messages
     conv.messageCount = patch.messages.length
   }
+  if (patch.folder !== undefined) {
+    conv.folder = typeof patch.folder === 'string' && patch.folder.trim()
+      ? patch.folder.trim().slice(0, 40)
+      : undefined
+  }
+  if (patch.tags !== undefined) {
+    conv.tags = Array.isArray(patch.tags)
+      ? [...new Set(patch.tags.map((tag) => tag.trim()).filter(Boolean))].slice(0, 12)
+      : undefined
+  }
+  if (typeof patch.archived === 'boolean') conv.archived = patch.archived
+  if (typeof patch.pinned === 'boolean') conv.pinned = patch.pinned
   conv.updatedAt = Date.now()
   writeConversation(conv)
   return toMeta(conv)

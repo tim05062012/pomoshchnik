@@ -1,5 +1,7 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import {
+  Archive,
+  Folder,
   FolderOpen,
   LayoutTemplate,
   Mic,
@@ -8,7 +10,9 @@ import {
   Plus,
   Search,
   Settings,
+  SlidersHorizontal,
   Sparkles,
+  Tag,
   Trash2
 } from 'lucide-react'
 import type { ConversationMeta } from '../../../shared/types'
@@ -25,6 +29,7 @@ interface Props {
   onNew: () => void
   onDelete: (id: string) => void
   onPin: (id: string, pinned: boolean) => void
+  onMeta: (conversation: ConversationMeta) => void
   onSettings: () => void
   onTemplates: () => void
   onFiles: () => void
@@ -41,6 +46,7 @@ export function Sidebar({
   onNew,
   onDelete,
   onPin,
+  onMeta,
   onSettings,
   onTemplates,
   onFiles,
@@ -48,17 +54,40 @@ export function Sidebar({
   mcpConnected
 }: Props): React.JSX.Element {
   const { t, locale } = useI18n()
+  const [view, setView] = useState<'all' | 'archive'>('all')
+  const [folder, setFolder] = useState('')
+  const [tag, setTag] = useState('')
+
+  const folders = useMemo(
+    () => [...new Set(conversations.map((item) => item.folder).filter(Boolean))] as string[],
+    [conversations]
+  )
+  const tags = useMemo(
+    () => [...new Set(conversations.flatMap((item) => item.tags ?? []))],
+    [conversations]
+  )
+
+  const filtered = useMemo(
+    () =>
+      conversations.filter((conversation) => {
+        if (view === 'archive' ? !conversation.archived : conversation.archived) return false
+        if (folder && conversation.folder !== folder) return false
+        if (tag && !(conversation.tags ?? []).includes(tag)) return false
+        return true
+      }),
+    [conversations, folder, tag, view]
+  )
 
   const groups = useMemo(() => {
     const map = new Map<string, ConversationMeta[]>()
-    for (const conversation of conversations) {
+    for (const conversation of filtered) {
       const label = groupLabel(conversation.updatedAt, locale)
       const list = map.get(label) ?? []
       list.push(conversation)
       map.set(label, list)
     }
     return [...map.entries()]
-  }, [conversations, locale])
+  }, [filtered, locale])
 
   return (
     <aside className="sidebar">
@@ -99,6 +128,49 @@ export function Sidebar({
         />
       </label>
 
+      <div className="sidebar-filters">
+        <button
+          type="button"
+          className={view === 'all' ? 'active' : ''}
+          onClick={() => setView('all')}
+        >
+          {t('Чаты')}
+        </button>
+        <button
+          type="button"
+          className={view === 'archive' ? 'active' : ''}
+          onClick={() => setView('archive')}
+        >
+          <Archive size={13} /> {t('Архив')}
+        </button>
+        {folders.length ? (
+          <label className="sidebar-filter-select">
+            <Folder size={13} />
+            <select value={folder} onChange={(event) => setFolder(event.target.value)}>
+              <option value="">{t('Все папки')}</option>
+              {folders.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        {tags.length ? (
+          <label className="sidebar-filter-select">
+            <Tag size={13} />
+            <select value={tag} onChange={(event) => setTag(event.target.value)}>
+              <option value="">{t('Все теги')}</option>
+              {tags.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+      </div>
+
       <div className="sidebar-list">
         {groups.length === 0 ? (
           <div className="sidebar-empty">
@@ -121,6 +193,14 @@ export function Sidebar({
                     title={conversation.title}
                   >
                     {conversation.title}
+                  </button>
+                  <button
+                    type="button"
+                    className="conversation-delete"
+                    title={t('Папка и теги')}
+                    onClick={() => onMeta(conversation)}
+                  >
+                    <SlidersHorizontal size={14} />
                   </button>
                   <button
                     type="button"

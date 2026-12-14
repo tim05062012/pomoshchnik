@@ -37,6 +37,9 @@ export interface ConversationMeta {
   messageCount: number
   pinned?: boolean
   blockedUntil?: number
+  folder?: string
+  tags?: string[]
+  archived?: boolean
 }
 
 export interface Conversation extends ConversationMeta {

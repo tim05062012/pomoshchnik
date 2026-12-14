@@ -10,6 +10,10 @@ export interface AttachmentRef {
   kind: AttachmentKind
   mime: string
   extractedText?: string
+  /** Base64 data URL for sync (images). */
+  dataUrl?: string
+  /** Plain text payload for sync (text files or extracted document text). */
+  text?: string
   truncated?: boolean
   error?: string
   width?: number
@@ -56,6 +60,9 @@ export interface ConversationMeta {
   messageCount: number
   pinned: boolean
   blockedUntil?: number
+  folder?: string
+  tags?: string[]
+  archived?: boolean
 }
 
 export interface Conversation extends ConversationMeta {

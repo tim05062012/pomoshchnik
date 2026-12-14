@@ -75,6 +75,7 @@ import {
 } from './knowledge'
 import { appLockSupported, isAppLockAvailable, unlockApp } from './applock'
 import { searchWeb } from './websearch'
+import { estimateUsage } from './usage'
 import {
   backgroundSyncSupported,
   startBackgroundSync,
@@ -234,6 +235,57 @@ const TEMPLATES: Array<{ title: string; ru: string; en: string }> = [
   }
 ]
 
+function normalizeRemoteConversations(conversations: Conversation[]): Conversation[] {
+  return conversations.map((conversation) => ({
+    ...conversation,
+    messages: conversation.messages.map((message) => {
+      if (!message.attachments?.length) return message
+      const attachments = (message.attachments as Array<Record<string, any>>)
+        .map((attachment, index): ChatAttachment | null => {
+          const id = String(attachment.id ?? `${conversation.id}-${message.id}-${index}`)
+          const name = String(attachment.name ?? 'attachment')
+          if (attachment.kind === 'image' && attachment.dataUrl) {
+            return {
+              id,
+              kind: 'image',
+              name,
+              mediaType: String(
+                attachment.mediaType ?? attachment.mime ?? 'image/jpeg'
+              ),
+              dataUrl: String(attachment.dataUrl)
+            }
+          }
+          if (attachment.kind === 'text' && attachment.text) {
+            return { id, kind: 'text', name, text: String(attachment.text) }
+          }
+          if (
+            typeof attachment.dataUrl === 'string' &&
+            attachment.dataUrl.startsWith('data:image')
+          ) {
+            return {
+              id,
+              kind: 'image',
+              name,
+              mediaType: String(attachment.mime ?? 'image/jpeg'),
+              dataUrl: attachment.dataUrl
+            }
+          }
+          if (attachment.text || attachment.extractedText) {
+            return {
+              id,
+              kind: 'text',
+              name,
+              text: String(attachment.text ?? attachment.extractedText)
+            }
+          }
+          return null
+        })
+        .filter((item): item is ChatAttachment => Boolean(item))
+      return { ...message, attachments: attachments.length ? attachments : undefined }
+    })
+  }))
+}
+
 function chatToText(conversation: Conversation): string {
   const lines: string[] = [conversation.title || 'Assistant']
   for (const message of conversation.messages) {
@@ -272,7 +324,10 @@ function toMeta(conversation: Conversation): ConversationMeta {
     updatedAt: conversation.updatedAt,
     messageCount: conversation.messages.length,
     pinned: Boolean(conversation.pinned),
-    blockedUntil: conversation.blockedUntil
+    blockedUntil: conversation.blockedUntil,
+    folder: conversation.folder,
+    tags: conversation.tags,
+    archived: Boolean(conversation.archived)
   }
 }
 
@@ -331,7 +386,14 @@ export default function App(): React.JSX.Element {
   const [exportOpen, setExportOpen] = useState(false)
   const [exportAction, setExportAction] = useState<'share' | 'save'>('share')
   const [chatQuery, setChatQuery] = useState('')
-  const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null)
+  const [renaming, setRenaming] = useState<{
+    id: string
+    title: string
+    folder: string
+    tags: string
+    archived: boolean
+  } | null>(null)
+  const [chatView, setChatView] = useState<'all' | 'archive'>('all')
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null)
   const [updateProgress, setUpdateProgress] = useState<number | null>(null)
   const [updateBusy, setUpdateBusy] = useState(false)
@@ -662,6 +724,11 @@ export default function App(): React.JSX.Element {
     current?.blockedUntil && current.blockedUntil > Date.now()
       ? current.blockedUntil
       : null
+  const usage = useMemo(
+    () => estimateUsage(localChats, config.model),
+    [localChats, config.model]
+  )
+
   const chats = useMemo(() => {
     if (useCompanion) return companionChats
     return localChats.filter((chat) => chat.messages.length).map(toMeta)
@@ -691,12 +758,18 @@ export default function App(): React.JSX.Element {
         const pinned = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))
         return pinned || b.updatedAt - a.updatedAt
       })
-    if (!query) return sort(chats)
+    const activeChats = chats.filter((chat) =>
+      chatView === 'archive' ? chat.archived : !chat.archived
+    )
+    if (!query) return sort(activeChats)
     if (useCompanion) {
-      return sort(chats.filter((chat) => (chat.title || '').toLowerCase().includes(query)))
+      return sort(
+        activeChats.filter((chat) => (chat.title || '').toLowerCase().includes(query))
+      )
     }
     const matched = localChats
       .filter((chat) => {
+        if (chatView === 'archive' ? !chat.archived : chat.archived) return false
         if (!chat.messages.length) return false
         if ((chat.title || '').toLowerCase().includes(query)) return true
         return chat.messages.some((message) => {
@@ -708,7 +781,7 @@ export default function App(): React.JSX.Element {
       })
       .map(toMeta)
     return sort(matched)
-  }, [chats, chatQuery, localChats, useCompanion])
+  }, [chats, chatQuery, chatView, localChats, useCompanion])
 
   const persistLocal = (conversation: Conversation): void => {
     setLocalChats((previous) => {
@@ -793,18 +866,38 @@ export default function App(): React.JSX.Element {
     void mqttRef.current?.publish(true)
   }
 
-  const renameChat = (id: string, title: string): void => {
-    const value = title.trim()
-    if (!value) return
+  const saveChatMeta = (
+    id: string,
+    patch: { title?: string; folder?: string; tags?: string[]; archived?: boolean }
+  ): void => {
+    const title = patch.title?.trim()
     setLocalChats((previous) => {
       const next = previous.map((chat) =>
-        chat.id === id ? { ...chat, title: value, updatedAt: Date.now() } : chat
+        chat.id === id
+          ? {
+              ...chat,
+              ...(title ? { title } : {}),
+              folder: patch.folder?.trim() || undefined,
+              tags: patch.tags?.length ? patch.tags : undefined,
+              archived: Boolean(patch.archived),
+              updatedAt: Date.now()
+            }
+          : chat
       )
       saveLocalConversations(next)
       return next
     })
     setCurrent((previous) =>
-      previous && previous.id === id ? { ...previous, title: value, updatedAt: Date.now() } : previous
+      previous && previous.id === id
+        ? {
+            ...previous,
+            ...(title ? { title } : {}),
+            folder: patch.folder?.trim() || undefined,
+            tags: patch.tags?.length ? patch.tags : undefined,
+            archived: Boolean(patch.archived),
+            updatedAt: Date.now()
+          }
+        : previous
     )
     void mqttRef.current?.publish(true)
   }
@@ -1591,11 +1684,12 @@ export default function App(): React.JSX.Element {
       () => configRef.current,
       () => localChatsRef.current,
       (conversations) => {
-        setLocalChats(conversations)
-        saveLocalConversations(conversations)
+        const normalized = normalizeRemoteConversations(conversations)
+        setLocalChats(normalized)
+        saveLocalConversations(normalized)
         setCurrent((previous) =>
           previous
-            ? conversations.find((chat) => chat.id === previous.id) ?? previous
+            ? normalized.find((chat) => chat.id === previous.id) ?? previous
             : previous
         )
       },
@@ -2578,6 +2672,37 @@ export default function App(): React.JSX.Element {
                 </span>
               </div>
             ) : null}
+            <div className="field">
+              <label>{config.locale === 'en' ? 'Usage (estimate)' : 'Расход (оценка)'}</label>
+              <div className="usage-grid">
+                <div>
+                  <span>{config.locale === 'en' ? 'Chats' : 'Чатов'}</span>
+                  <strong>{usage.chats}</strong>
+                </div>
+                <div>
+                  <span>{config.locale === 'en' ? 'Messages' : 'Сообщений'}</span>
+                  <strong>{usage.messages}</strong>
+                </div>
+                <div>
+                  <span>{config.locale === 'en' ? 'Tokens' : 'Токены'}</span>
+                  <strong>
+                    {Math.round(usage.inputTokens / 1000)}k /{' '}
+                    {Math.round(usage.outputTokens / 1000)}k
+                  </strong>
+                </div>
+                <div>
+                  <span>{config.locale === 'en' ? 'Approx. $' : 'Примерно $'}</span>
+                  <strong>
+                    {usage.cost < 0.01 ? '<0.01' : usage.cost.toFixed(2)}
+                  </strong>
+                </div>
+              </div>
+              <span className="hint">
+                {config.locale === 'en'
+                  ? 'Estimated with the current model. Exact tokens depend on the provider.'
+                  : 'Оценка по текущей модели. Точные токены зависят от провайдера.'}
+              </span>
+            </div>
             <div className="settings-divider" />
                 {config.token ? (
                   <div className="connected-card">
@@ -2642,6 +2767,22 @@ export default function App(): React.JSX.Element {
             </button>
           </div>
           <div className="panel-body chat-list">
+            <div className="chat-filters">
+              <button
+                type="button"
+                className={chatView === 'all' ? 'active' : ''}
+                onClick={() => setChatView('all')}
+              >
+                {config.locale === 'en' ? 'Chats' : 'Чаты'}
+              </button>
+              <button
+                type="button"
+                className={chatView === 'archive' ? 'active' : ''}
+                onClick={() => setChatView('archive')}
+              >
+                {config.locale === 'en' ? 'Archive' : 'Архив'}
+              </button>
+            </div>
             <div className="chat-search">
               <Search size={16} />
               <input
@@ -2682,7 +2823,15 @@ export default function App(): React.JSX.Element {
                       <button
                         type="button"
                         className="chat-delete"
-                        onClick={() => setRenaming({ id: chat.id, title: chat.title })}
+                        onClick={() =>
+                          setRenaming({
+                            id: chat.id,
+                            title: chat.title,
+                            folder: chat.folder ?? '',
+                            tags: (chat.tags ?? []).join(', '),
+                            archived: Boolean(chat.archived)
+                          })
+                        }
                         title={config.locale === 'en' ? 'Rename' : 'Переименовать'}
                       >
                         <Pencil size={15} />
@@ -3096,18 +3245,51 @@ export default function App(): React.JSX.Element {
           <div className="model-sheet" onClick={(event) => event.stopPropagation()}>
             <div className="sheet-grip" />
             <div className="sheet-head">
-              <strong>{config.locale === 'en' ? 'Rename chat' : 'Переименовать чат'}</strong>
+              <strong>{config.locale === 'en' ? 'Chat properties' : 'Свойства чата'}</strong>
             </div>
             <input
               className="rename-input"
               autoFocus
               value={renaming.title}
+              placeholder={config.locale === 'en' ? 'Title' : 'Название'}
               onChange={(event) =>
                 setRenaming((previous) =>
                   previous ? { ...previous, title: event.target.value } : previous
                 )
               }
             />
+            <input
+              className="rename-input"
+              value={renaming.folder}
+              placeholder={config.locale === 'en' ? 'Folder' : 'Папка'}
+              onChange={(event) =>
+                setRenaming((previous) =>
+                  previous ? { ...previous, folder: event.target.value } : previous
+                )
+              }
+            />
+            <input
+              className="rename-input"
+              value={renaming.tags}
+              placeholder={config.locale === 'en' ? 'Tags, comma separated' : 'Теги через запятую'}
+              onChange={(event) =>
+                setRenaming((previous) =>
+                  previous ? { ...previous, tags: event.target.value } : previous
+                )
+              }
+            />
+            <label className="chat-meta-check">
+              <input
+                type="checkbox"
+                checked={renaming.archived}
+                onChange={(event) =>
+                  setRenaming((previous) =>
+                    previous ? { ...previous, archived: event.target.checked } : previous
+                  )
+                }
+              />
+              {config.locale === 'en' ? 'Archived' : 'В архиве'}
+            </label>
             <div className="sync-buttons">
               <button type="button" className="ghost" onClick={() => setRenaming(null)}>
                 {config.locale === 'en' ? 'Cancel' : 'Отмена'}
@@ -3117,7 +3299,15 @@ export default function App(): React.JSX.Element {
                 className="primary compact"
                 disabled={!renaming.title.trim()}
                 onClick={() => {
-                  renameChat(renaming.id, renaming.title)
+                  saveChatMeta(renaming.id, {
+                    title: renaming.title,
+                    folder: renaming.folder,
+                    tags: renaming.tags
+                      .split(',')
+                      .map((tag) => tag.trim())
+                      .filter(Boolean),
+                    archived: renaming.archived
+                  })
                   setRenaming(null)
                 }}
               >
