@@ -202,8 +202,12 @@ async function testSearch(): Promise<void> {
 
 async function main(): Promise<void> {
   await testDocs()
-  await testPdf()
-  await testSearch()
+  if (process.env.CI_SKIP_NETWORK !== '1') {
+    await testPdf()
+    await testSearch()
+  } else {
+    console.log('network tests skipped (CI_SKIP_NETWORK=1)')
+  }
   console.log('OK: все проверки пройдены. Папка:', dir)
 }
 

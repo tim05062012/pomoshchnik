@@ -187,6 +187,18 @@ try {
   if (saved.provider.presetId !== 'aitunnel' || !saved.onboardingDone) {
     throw new Error(`Onboarding did not save AI Tunnel: ${saved.provider.presetId}`)
   }
+  console.log('wizard saved OK')
+
+  // Re-open the wizard from Settings via the dedicated button.
+  await page.click('.topbar-settings')
+  await page.waitForSelector('.settings-modal', { timeout: 20_000 })
+  await page.waitForSelector('.wizard-launch', { timeout: 10_000 })
+  await page.locator('.wizard-launch').click()
+  await page.waitForSelector('.onboarding', { timeout: 10_000 })
+  await page.waitForFunction(() =>
+    document.body.innerText.includes("I'm not a tech person")
+  )
+  console.log('wizard re-launch button OK')
   console.log('ONBOARDING SMOKE OK. Screenshots:', screenshots)
 } catch (error) {
   console.error('ONBOARDING SMOKE FAIL:', error)

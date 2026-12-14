@@ -1009,6 +1009,23 @@ function splitCardText(text: string): { title: string; body: string } {
   return { title: text, body: '' }
 }
 
+function estimateTextLines(
+  text: string,
+  widthInches: number,
+  fontSize: number,
+  factor = 0.56
+): number {
+  const usableWidthPt = Math.max(24, widthInches * 72)
+  const charWidthPt = Math.max(4, fontSize * factor)
+  const charsPerLine = Math.max(6, Math.floor(usableWidthPt / charWidthPt))
+  const effective = Math.max(4, Math.floor(charsPerLine * 0.9))
+  let lines = 0
+  for (const paragraph of String(text).split(/\r?\n/)) {
+    lines += Math.max(1, Math.ceil(paragraph.length / effective))
+  }
+  return Math.max(1, lines)
+}
+
 function addNumberedRows(
   pptx: PptxGenJS,
   slide: any,
@@ -1022,44 +1039,50 @@ function addNumberedRows(
 ): void {
   if (!bullets.length) return
   let fontSize = options.fontSize ?? 17
-  const minFont = options.minFont ?? 11.5
-  const gap = 0.11
+  const minFont = options.minFont ?? 10
+  const gap = 0.12
+  const cols = bullets.length > 7 && w > 7 ? 2 : 1
+  const rowCount = Math.ceil(bullets.length / cols)
+  const colW = (w - (cols - 1) * 0.3) / cols
 
-  const measure = (size: number): { heights: number[]; total: number; cols: number } => {
-    const cols = bullets.length > 7 && w > 7 ? 2 : 1
-    const rowCount = Math.ceil(bullets.length / cols)
-    const colW = (w - (cols - 1) * 0.3) / cols
-    const charsPerLine = Math.max(16, Math.floor((colW - 0.95) * (size <= 13 ? 15 : size <= 15 ? 12.5 : 10.5)))
-    const heights: number[] = []
-    for (const bullet of bullets) {
-      const lines = Math.max(1, Math.ceil(bullet.length / charsPerLine))
-      heights.push(Math.max(0.42, lines * (size / 72) * 1.42 + 0.18))
-    }
-    const perCol: number[] = []
-    for (let c = 0; c < cols; c++) {
-      const slice = heights.slice(c * rowCount, (c + 1) * rowCount)
-      perCol.push(slice.reduce((sum, value) => sum + value, 0) + Math.max(0, slice.length - 1) * gap)
-    }
-    return { heights, total: Math.max(...perCol), cols }
+  const measure = (
+    size: number
+  ): { heights: number[]; columns: number[][] } => {
+    const padding = options.background === false ? 0.18 : 0.26
+    const heights = bullets.map((bullet) => {
+      const lines = estimateTextLines(bullet, colW - 0.72, size)
+      const lineHeight = (size * 1.36) / 72
+      return Math.max(options.background === false ? 0.42 : 0.52, lines * lineHeight + padding)
+    })
+    const columns = Array.from({ length: cols }, (_, column) =>
+      heights.slice(column * rowCount, (column + 1) * rowCount)
+    )
+    return { heights, columns }
   }
 
+  const columnTotal = (heights: number[]): number =>
+    heights.reduce((sum, value) => sum + value, 0) + Math.max(0, heights.length - 1) * gap
+
   let metrics = measure(fontSize)
-  while (metrics.total > h && fontSize > minFont) {
+  while (
+    fontSize > minFont &&
+    metrics.columns.some((column) => columnTotal(column) > h + 0.01)
+  ) {
     fontSize -= 1
     metrics = measure(fontSize)
   }
-  const cols = metrics.cols
-  const rowCount = Math.ceil(bullets.length / cols)
-  const colW = (w - (cols - 1) * 0.3) / cols
-  const scale = metrics.total > h ? h / metrics.total : 1
 
   for (let column = 0; column < cols; column++) {
-    let cursorY = y
-    for (let row = 0; row < rowCount; row++) {
+    const columnHeights = metrics.columns[column]
+    let total = columnTotal(columnHeights)
+    // Keep rows readable and centered in the available area.
+    const scale = total > h ? h / total : 1
+    total = Math.min(total, h)
+    let cursorY = y + Math.max(0, (h - total) / 2)
+    for (let row = 0; row < columnHeights.length; row++) {
       const index = column * rowCount + row
       const bullet = bullets[index]
-      if (!bullet) continue
-      const rowH = metrics.heights[index] * scale
+      const rowH = columnHeights[row] * scale
       const xPos = x + column * (colW + 0.3)
       if (options.background !== false) {
         slide.addShape(pptx.ShapeType.roundRect, {
@@ -1067,14 +1090,14 @@ function addNumberedRows(
           y: cursorY,
           w: colW,
           h: rowH,
-          rectRadius: 0.08,
+          rectRadius: 0.09,
           fill: { color: palette.card, transparency: 0 },
           line: { color: palette.line, width: 0.75 }
         })
       }
       if (options.marker !== false) {
         slide.addShape(pptx.ShapeType.roundRect, {
-          x: xPos + 0.12,
+          x: xPos + 0.14,
           y: cursorY + rowH / 2 - 0.17,
           w: 0.34,
           h: 0.34,
@@ -1083,11 +1106,11 @@ function addNumberedRows(
           line: NO_LINE(palette.accent)
         })
         slide.addText(String(index + 1), {
-          x: xPos + 0.12,
+          x: xPos + 0.14,
           y: cursorY + rowH / 2 - 0.135,
           w: 0.34,
           h: 0.28,
-          fontSize: Math.min(11, fontSize - 3),
+          fontSize: Math.min(11, Math.max(8, fontSize - 3)),
           bold: true,
           color: palette.onAccent,
           fontFace: 'Segoe UI',
@@ -1097,9 +1120,9 @@ function addNumberedRows(
         })
       }
       slide.addText(bullet, {
-        x: xPos + 0.58,
+        x: xPos + 0.6,
         y: cursorY + 0.03,
-        w: colW - 0.72,
+        w: colW - 0.74,
         h: rowH - 0.06,
         fontSize,
         color: palette.ink,
@@ -1125,22 +1148,46 @@ function addCardsGrid(
   leadText?: string
 ): void {
   if (!bullets.length) return
-  const count = bullets.length
-  const cols = count === 1 ? 1 : count === 2 || count === 4 ? 2 : count === 3 ? 3 : count === 6 ? 3 : 3
+  const count = Math.min(bullets.length, 9)
+  const cols = count === 1 ? 1 : count === 2 || count === 4 ? 2 : 3
   const rows = Math.ceil(count / cols)
-  const gap = 0.22
+  const gap = 0.24
   const cardW = (w - gap * (cols - 1)) / cols
-  const cardH = (h - gap * (rows - 1)) / rows
-  const compact = cardH < 1.6 || count > 4
-  const titleSize = compact ? 14.5 : cardH > 2.2 ? 19 : 17
-  const bodySize = compact ? 11 : cardH > 2.2 ? 13 : 12
+  const rawCardH = (h - gap * (rows - 1)) / rows
+  const cardH = rows === 1 ? Math.min(rawCardH, 3.35) : Math.min(rawCardH, 2.65)
+  const gridH = rows * cardH + gap * (rows - 1)
+  const yStart = y + Math.max(0, (h - gridH) / 2)
+  const innerW = cardW - 0.48
+  const compact = cardH < 1.9 || count > 4
 
   bullets.slice(0, 9).forEach((bullet, index) => {
     const col = index % cols
     const row = Math.floor(index / cols)
     const cx = x + col * (cardW + gap)
-    const cy = y + row * (cardH + gap)
+    const cy = yStart + row * (cardH + gap)
     const parsed = splitCardText(bullet)
+    let titleSize = compact ? 14.5 : cardH > 2.2 ? 19 : 17
+    let bodySize = compact ? 11 : cardH > 2.2 ? 13 : 12
+    const available = cardH - 0.78
+    let titleLines = estimateTextLines(parsed.title, innerW, titleSize, 0.56)
+    let bodyLines = parsed.body ? estimateTextLines(parsed.body, innerW, bodySize, 0.54) : 0
+    const needed = (): number =>
+      (titleLines * titleSize * 1.34) / 72 +
+      (parsed.body ? 0.12 + (bodyLines * bodySize * 1.36) / 72 : 0)
+    while (needed() > available && (bodySize > 10 || titleSize > 13)) {
+      if (bodySize > 10 && parsed.body) {
+        bodySize -= 0.5
+        bodyLines = estimateTextLines(parsed.body, innerW, bodySize, 0.54)
+      } else if (titleSize > 13) {
+        titleSize -= 0.5
+        titleLines = estimateTextLines(parsed.title, innerW, titleSize, 0.56)
+      } else {
+        break
+      }
+    }
+    const titleH = (titleLines * titleSize * 1.34) / 72
+    const bodyY = cy + 0.46 + titleH + 0.12
+
     slide.addShape(pptx.ShapeType.roundRect, {
       x: cx,
       y: cy,
@@ -1171,12 +1218,11 @@ function addCardsGrid(
       fontFace: 'Segoe UI',
       margin: 0
     })
-    const titleH = Math.min(cardH * 0.45, compact ? 0.6 : 0.85)
     slide.addText(parsed.title, {
       x: cx + 0.24,
-      y: cy + 0.44,
-      w: cardW - 0.48,
-      h: titleH,
+      y: cy + 0.43,
+      w: innerW,
+      h: titleH + 0.08,
       fontSize: titleSize,
       bold: true,
       color: palette.ink,
@@ -1187,9 +1233,9 @@ function addCardsGrid(
     if (parsed.body) {
       slide.addText(parsed.body, {
         x: cx + 0.24,
-        y: cy + 0.44 + titleH + 0.04,
-        w: cardW - 0.48,
-        h: Math.max(0.3, cardH - titleH - 0.66),
+        y: bodyY,
+        w: innerW,
+        h: Math.max(0.24, cy + cardH - 0.16 - bodyY),
         fontSize: bodySize,
         color: palette.muted,
         fontFace: 'Segoe UI',
@@ -1228,12 +1274,17 @@ function addStatsGrid(
   const rows = Math.ceil(items.length / cols)
   const gap = 0.24
   const cardW = (w - gap * (cols - 1)) / cols
-  const cardH = (h - gap * (rows - 1)) / rows
+  const rawCardH = (h - gap * (rows - 1)) / rows
+  const cardH = rows === 1 ? Math.min(rawCardH, 3.15) : Math.min(rawCardH, 2.6)
+  const gridH = rows * cardH + gap * (rows - 1)
+  const yStart = y + Math.max(0, (h - gridH) / 2)
+
   items.forEach((item, index) => {
     const col = index % cols
     const row = Math.floor(index / cols)
     const cx = x + col * (cardW + gap)
-    const cy = y + row * (cardH + gap)
+    const cy = yStart + row * (cardH + gap)
+    const innerW = cardW - 0.48
     slide.addShape(pptx.ShapeType.roundRect, {
       x: cx,
       y: cy,
@@ -1252,12 +1303,13 @@ function addStatsGrid(
       line: NO_LINE(palette.accent)
     })
     const value = plainTitle(item.value ?? '', 18)
-    const valueSize = value.length > 10 ? 30 : value.length > 6 ? 38 : 46
+    const valueSize = value.length > 10 ? 28 : value.length > 6 ? 34 : 40
+    const valueH = Math.min(0.95, cardH * 0.4)
     slide.addText(value, {
       x: cx + 0.24,
-      y: cy + 0.46,
-      w: cardW - 0.48,
-      h: Math.min(1.15, cardH * 0.46),
+      y: cy + 0.44,
+      w: innerW,
+      h: valueH,
       fontSize: valueSize,
       bold: true,
       color: palette.ink,
@@ -1265,12 +1317,14 @@ function addStatsGrid(
       valign: 'middle',
       margin: 0
     })
+    const labelY = cy + 0.44 + valueH + 0.02
+    const labelH = 0.44
     slide.addText(plainTitle(item.label ?? '', 80), {
       x: cx + 0.24,
-      y: cy + 0.46 + Math.min(1.15, cardH * 0.46),
-      w: cardW - 0.48,
-      h: 0.5,
-      fontSize: 13.5,
+      y: labelY,
+      w: innerW,
+      h: labelH,
+      fontSize: 13,
       bold: true,
       color: palette.ink,
       fontFace: 'Segoe UI',
@@ -1278,12 +1332,13 @@ function addStatsGrid(
       margin: 0
     })
     if (item.detail) {
+      const detailY = labelY + labelH
       slide.addText(plainTitle(item.detail, 180), {
         x: cx + 0.24,
-        y: cy + 0.46 + Math.min(1.15, cardH * 0.46) + 0.46,
-        w: cardW - 0.48,
-        h: Math.max(0.25, cardH - 1.9),
-        fontSize: 11,
+        y: detailY,
+        w: innerW,
+        h: Math.max(0.22, cy + cardH - 0.12 - detailY),
+        fontSize: 10.5,
         color: palette.muted,
         fontFace: 'Segoe UI',
         valign: 'top',
@@ -1944,69 +1999,82 @@ export async function buildPptx(
 async function fetchTopicImage(
   query: string
 ): Promise<{ path: string; credit: string } | null> {
-  try {
-    const response = await fetch(
-      `https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}&page_size=6`,
-      {
-        headers: {
-          'User-Agent': 'Assistant/1.4 (presentation image search)',
-          Accept: 'application/json'
-        },
-        signal: AbortSignal.timeout(20_000)
-      }
-    )
-    if (!response.ok) return null
-    const data = (await response.json()) as {
-      results?: Array<{
-        url?: string
-        thumbnail?: string
-        creator?: string
-        license?: string
-        title?: string
-      }>
-    }
-    for (const item of (data.results ?? []).slice(0, 5)) {
-      const url = item.url || item.thumbnail
-      if (!url || !/^https?:\/\//.test(url)) continue
-      try {
-        const imageRes = await fetch(url, {
-          headers: { 'User-Agent': 'Assistant/1.4' },
+  const words = query.trim().split(/\s+/).filter(Boolean)
+  const candidates = [
+    query.trim(),
+    words.slice(0, 5).join(' '),
+    words.slice(0, 3).join(' '),
+    words.slice(0, 2).join(' ')
+  ].filter((item, index, list) => item && list.indexOf(item) === index)
+
+  for (const candidate of candidates) {
+    try {
+      const response = await fetch(
+        `https://api.openverse.org/v1/images/?q=${encodeURIComponent(candidate)}&page_size=8`,
+        {
+          headers: {
+            'User-Agent': 'Assistant/1.4 (presentation image search)',
+            Accept: 'application/json'
+          },
           signal: AbortSignal.timeout(20_000)
-        })
-        if (!imageRes.ok) continue
-        const type = (imageRes.headers.get('content-type') ?? '').toLowerCase()
-        if (!type.startsWith('image/')) continue
-        const buffer = Buffer.from(await imageRes.arrayBuffer())
-        if (buffer.length < 1500 || buffer.length > 15 * 1024 * 1024) continue
-        const ext = type.includes('png')
-          ? '.png'
-          : type.includes('webp')
-            ? '.webp'
-            : type.includes('gif')
-              ? '.gif'
-              : '.jpg'
-        const dir = ensureDir(cacheDir())
-        const file = path.join(
-          dir,
-          `slide-${Date.now()}-${Math.random().toString(36).slice(2)}${ext}`
-        )
-        fs.writeFileSync(file, buffer)
-        const credit = [
-          item.creator ? plainTitle(item.creator, 32) : '',
-          item.license ? String(item.license).toUpperCase() : '',
-          'Openverse'
-        ]
-          .filter(Boolean)
-          .join(' / ')
-        return { path: file, credit }
-      } catch {
-        continue
+        }
+      )
+      if (!response.ok) continue
+      const data = (await response.json()) as {
+        results?: Array<{
+          url?: string
+          thumbnail?: string
+          creator?: string
+          license?: string
+          title?: string
+        }>
       }
+      for (const item of (data.results ?? []).slice(0, 8)) {
+        const urls = [item.url, item.thumbnail].filter(
+          (url): url is string => Boolean(url) && /^https?:\/\//.test(url!)
+        )
+        for (const url of urls) {
+          try {
+            const imageRes = await fetch(url, {
+              headers: { 'User-Agent': 'Assistant/1.4' },
+              signal: AbortSignal.timeout(20_000)
+            })
+            if (!imageRes.ok) continue
+            const type = (imageRes.headers.get('content-type') ?? '').toLowerCase()
+            if (!type.startsWith('image/')) continue
+            const buffer = Buffer.from(await imageRes.arrayBuffer())
+            if (buffer.length < 1500 || buffer.length > 15 * 1024 * 1024) continue
+            const ext = type.includes('png')
+              ? '.png'
+              : type.includes('webp')
+                ? '.webp'
+                : type.includes('gif')
+                  ? '.gif'
+                  : '.jpg'
+            const dir = ensureDir(cacheDir())
+            const file = path.join(
+              dir,
+              `slide-${Date.now()}-${Math.random().toString(36).slice(2)}${ext}`
+            )
+            fs.writeFileSync(file, buffer)
+            const credit = [
+              item.creator ? plainTitle(item.creator, 32) : '',
+              item.license ? String(item.license).toUpperCase() : '',
+              'Openverse'
+            ]
+              .filter(Boolean)
+              .join(' / ')
+            return { path: file, credit }
+          } catch {
+            continue
+          }
+        }
+      }
+    } catch {
+      continue
     }
-    return null
-  } catch {
-    return null
   }
+  return null
 }
 
 function ok(summary: string, file: string, ctx: Parameters<ToolDefinition['run']>[1]): ToolOutcome {
@@ -2307,7 +2375,7 @@ export const docTools: ToolDefinition[] = [
   {
     name: 'create_presentation',
     description:
-      'Создать современную презентацию PowerPoint (.pptx). Делай её визуально богатой и разнообразной, а не одинаковые слайды: 6–12 слайдов, чередуй макеты. Обязательно используй разные типы слайдов: section (разделы), bullets, cards (2–4 коротких тезиса «Заголовок: описание»), stats (2–4 крупные цифры с подписями), image-right/image-left/full-image с imageQuery (тематические фото подбираются автоматически), quote, таблица (table строкой) и chart (chartType + chartCategories + chartSeries). Для каждого слайда дай kicker (короткая надстрочная метка), короткий title, 3–5 ёмких тезисов в bullets (каждый с новой строки) и notes для доклада. Подбери theme под настроение: warm, navy, forest, minimal, midnight, violet, sunset, ocean. Титульный слайд создаётся автоматически.',
+      'Создать современную презентацию PowerPoint (.pptx). Делай её визуально богатой и разнообразной, а не одинаковые слайды: 6–12 слайдов, чередуй макеты. Обязательно используй разные типы слайдов: section (разделы), bullets, cards (2–4 коротких тезиса «Заголовок: описание»), stats (2–4 крупные цифры с подписями), image-right/image-left/full-image с imageQuery (тематические фото подбираются автоматически), quote, таблица (table строкой) и chart (chartType + chartCategories + chartSeries). Для каждого слайда дай kicker (короткая надстрочная метка), короткий title, 3–5 ёмких тезисов в bullets (каждый с новой строки) и notes для доклада. Подбери theme под настроение: warm, navy, forest, minimal, midnight, violet, sunset, ocean. На одном слайде делай один визуальный акцент: либо imageQuery, либо chartType/chartSeries, либо table, либо stats, либо cards. Титульный слайд создаётся автоматически.',
     parameters: {
       type: 'object',
       properties: {

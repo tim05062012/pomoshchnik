@@ -666,6 +666,7 @@ const EN: Record<string, string> = {
   'Устройства нашли друг друга': 'Devices found each other',
   'Поиск модели…': 'Search models…',
   'Терминал': 'Terminal',
+  'Запустить мастер настройки': 'Open setup wizard',
   'Пополнить баланс / тарифы': 'Top up / pricing',
   'Folder ID (каталог Yandex Cloud)': 'Folder ID (Yandex Cloud catalog)',
   'Folder ID из настроек каталога. Модель примет вид gpt://<folder_id>/yandexgpt-5.1.':

@@ -2,8 +2,9 @@
 
 **An open-source AI assistant for Windows and Android that doesn't just chat — it gets things done.** It creates Word, Excel, PowerPoint and PDF files, searches the web with sources, reads your documents, runs CLI commands and connects tools through MCP. Bring your own API key (BYOK) or sign in with an account. No mandatory project folder, no telemetry.
 
-[Русский](README.ru.md) · [Download](../../releases/latest) · [Android](mobile/README.md) · [Release process](RELEASE.md)
+[Русский](README.ru.md) · [Download](../../releases/latest) · [Website](https://tim05062012.github.io/pomoshchnik/) · [Android](mobile/README.md) · [Changelog](CHANGELOG.md) · [Start from scratch](docs/START.md) · [Release process](RELEASE.md)
 
+[![CI](https://github.com/tim05062012/pomoshchnik/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/tim05062012/pomoshchnik/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/tim05062012/pomoshchnik?color=b4532d&label=release)](https://github.com/tim05062012/pomoshchnik/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/tim05062012/pomoshchnik/total?color=b4532d)](https://github.com/tim05062012/pomoshchnik/releases)
 [![License](https://img.shields.io/github/license/tim05062012/pomoshchnik?color=b4532d)](LICENSE)
@@ -189,6 +190,7 @@ Artifacts land in `release/`.
 2. Simple mode asks where you live and shows curated options with payment and key instructions. Pro mode opens the full provider list and advanced settings.
 3. Sign in or paste an API key. Use the "Where to get a key?" and "Top up / pricing" links for provider instructions.
 4. Choose a model (the "List" button fetches available models) and click **Check connection**, then **Start**.
+5. Re-run the wizard later via **Settings → Open setup wizard**. Reset all app data with the guide in [docs/START.md](docs/START.md).
 
 ## Development commands
 

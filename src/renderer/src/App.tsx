@@ -929,6 +929,10 @@ export default function App(): React.JSX.Element {
               setShowSettings(false)
               void refreshSettings()
             }}
+            onOpenWizard={() => {
+              setShowSettings(false)
+              setShowOnboarding(true)
+            }}
             onSaved={handleSettingsSaved}
             notify={notify}
           />

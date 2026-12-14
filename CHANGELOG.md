@@ -1,0 +1,60 @@
+# Changelog
+
+All notable changes to Assistant are documented here.
+
+## [1.3.2] — 2026-12-15
+
+- **Presentations layout fixes**: accurate text measurement for Russian/English, vertically centered rows, cards and stats, no overflowing titles/descriptions, capped card heights and improved single-row grids.
+- **Automatic topic photos**: long `imageQuery` phrases now retry with shorter queries and thumbnails, so images are found more reliably.
+- **Setup wizard button**: Settings → sidebar has a new “Open setup wizard” action to re-run onboarding at any time.
+- **GitHub infrastructure**: CI workflow on push/PR, Dependabot, CodeQL, CHANGELOG, Code of Conduct, GitHub Pages landing page, social preview asset, branch protection.
+- Spreadsheet schema also accepts flat string rows (`cell | cell`) for gateways that drop nested arrays.
+
+## [1.3.1] — 2026-12-14
+
+- Fixed empty presentations and repeated `create_presentation` calls with DeepSeek-based gateways (provod.ai / Relace): flat string arguments for slides, stats, tables and charts.
+- `create_spreadsheet` rows can be passed as a flat string.
+- Empty presentation without content is rejected with a clear message.
+
+## [1.3.0] — 2026-12-14
+
+- **OpenCode Go OAuth fixed**: automatic workspace selection (`x-opencode-org-id`); existing tokens are repaired without re-login. Usage limits work in both sign-in modes.
+- **DSML tool-call parser**: DeepSeek tool calls leaked as text (`<｜DSML｜calls>`) are extracted, executed and hidden from the chat.
+- **Search improvements**: DuckDuckGo throttling/cooldown, Bing ru-RU market with redirect decoding, Bing RSS, Bing News RSS, Seznam and Wikipedia fallbacks, relevance filtering, 10-minute cache.
+- **Redesigned presentations**: 8 themes with auto-selection, designed title/section/quote slides, cards, stats, image layouts, tables, charts, Openverse photos with attribution, speaker notes.
+
+## [1.2.0] — 2026-12-14
+
+- **Setup wizard**: Simple vs Pro mode, region question, curated options for Russia and other countries, top-up and key instructions, recommended settings.
+- **New providers**: AI Tunnel, provod.ai, YandexGPT (AI Studio, Folder ID), GigaChat via Cloud.ru.
+- **OpenCode Go OAuth** device-code sign-in and usage limits.
+- Custom OpenAI-compatible preset with AI Tunnel / Provod AI quick-fill buttons.
+
+## [1.1.3] — 2026-12-14
+
+- Clean HTML/XML noise from search results and pages: tags, entities, RSS/Atom/sitemap to readable text.
+- System prompt rule not to output raw HTML/XML or tool-call markup.
+
+## [1.1.2] — 2026-12-14
+
+- Insult guard is now model-driven: `block_chat` tool + warn-first, block-on-repeat skill. No local keyword algorithm.
+
+## [1.1.1] — 2026-12-14
+
+- Human-readable localized reasons in dangerous command confirmation.
+- Repository showcase: English/Russian README, screenshots, CONTRIBUTING, SECURITY, issue templates, Discussions, launch kit.
+
+## [1.1.0] — 2026-12-14
+
+- Terminal tool `run_command`: PowerShell/bash, dangerous-command confirmation by default, “all commands” and YOLO modes, timeout, output cap, command log.
+- Reliable final answers: fallback request without tools if the model stops after a tool call with empty text.
+- Last step forces the model to answer instead of calling tools again.
+
+## [1.0.0] — 2026-12-14
+
+- Five new built-in plugins: Calculator, Date and time, Crypto prices, Unit converter, Text utilities.
+- Portable Windows build, `SHA256SUMS.txt`, release notes and release process docs.
+
+## [0.1.0 – 0.8.0] — 2026-12-02 … 2026-12-14
+
+Early development: chat and history, provider presets and OAuth/API keys, documents (Word/Excel/PowerPoint/PDF), web search and page reading, local RAG, meetings, voice, MCP, built-in plugins, terminal, sync (folder/cloud/MQTT with E2E encryption), Android app with offline mode and auto-update, signed APK releases.

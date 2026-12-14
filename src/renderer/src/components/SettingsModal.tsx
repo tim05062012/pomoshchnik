@@ -27,6 +27,7 @@ import {
   Settings as SettingsIcon,
   Shield,
   Smartphone,
+  Sparkles,
   Sun,
   Type,
   X
@@ -77,6 +78,7 @@ interface Props {
   onCheckUpdates: () => Promise<UpdateStatus>
   onInstallUpdate: () => Promise<boolean>
   onClose: () => void
+  onOpenWizard: () => void
   onSaved: (settings: AppSettings) => void
   notify: (text: string, kind?: 'success' | 'error' | 'info') => void
 }
@@ -101,6 +103,7 @@ export function SettingsModal({
   onCheckUpdates,
   onInstallUpdate,
   onClose,
+  onOpenWizard,
   onSaved,
   notify
 }: Props): React.JSX.Element {
@@ -474,6 +477,14 @@ export function SettingsModal({
                 </button>
               )
             })}
+            <button
+              type="button"
+              className="settings-tab wizard-launch"
+              onClick={onOpenWizard}
+            >
+              <Sparkles size={17} />
+              {t('Запустить мастер настройки')}
+            </button>
           </nav>
 
           <div className="settings-content">

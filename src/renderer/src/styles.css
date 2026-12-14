@@ -3795,3 +3795,11 @@ html[data-font='large'] .empty-lead {
   width: 100%;
   margin: 0 0 2px;
 }
+
+.settings-tab.wizard-launch {
+  margin-top: 10px;
+  color: var(--accent-ink);
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 10px 10px;
+  padding-top: 12px;
+}

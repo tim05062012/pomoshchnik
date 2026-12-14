@@ -2,8 +2,9 @@
 
 **Открытый ИИ-помощник для Windows и Android, который не только отвечает, но и делает: создаёт Word, Excel, PowerPoint и PDF, ищет в интернете со ссылками, читает ваши файлы и запускает инструменты через MCP — с вашим ключом API (BYOK) или входом через аккаунт.**
 
-[English](README.md) · [Скачать](../../releases/latest) · [Android](mobile/README.md) · [Релиз-процесс](RELEASE.md)
+[English](README.md) · [Скачать](../../releases/latest) · [Сайт](https://tim05062012.github.io/pomoshchnik/) · [Android](mobile/README.md) · [Changelog](CHANGELOG.md) · [Запуск с нуля](docs/START.md) · [Релиз-процесс](RELEASE.md)
 
+[![CI](https://github.com/tim05062012/pomoshchnik/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/tim05062012/pomoshchnik/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/tim05062012/pomoshchnik?color=b4532d&label=release)](https://github.com/tim05062012/pomoshchnik/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/tim05062012/pomoshchnik/total?color=b4532d)](https://github.com/tim05062012/pomoshchnik/releases)
 [![License](https://img.shields.io/github/license/tim05062012/pomoshchnik?color=b4532d)](LICENSE)
@@ -150,6 +151,7 @@ npm start
 2. Простой режим спросит, где вы живёте, и покажет готовые варианты с инструкциями по оплате и ключам. Профи-режим сразу открывает всех провайдеров и дополнительные настройки.
 3. Войдите в аккаунт или вставьте API-ключ. Ссылки «Где взять ключ?» и «Пополнить баланс / тарифы» ведут на нужные страницы.
 4. Укажите модель (кнопка «Список» подгружает доступные модели) и нажмите «Проверить подключение», затем «Начать».
+5. Повторно запустить мастер: **Настройки → Запустить мастер настройки**. Полный сброс и запуск с нуля — в [docs/START.md](docs/START.md).
 
 Ключи и OAuth-токены хранятся только на этом компьютере в зашифрованном виде и отправляются только выбранному провайдеру. Для каждого провайдера сохраняется свой профиль: ключ, токены и модель.
 
