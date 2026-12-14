@@ -188,6 +188,7 @@ npm run typecheck    # TypeScript check
 npm run test:tools   # DOCX/XLSX/PPTX/PDF creation and editing
 npm run test:mcp     # test MCP server connection
 npm run test:plugins # built-in plugins
+npm run test:web     # HTML/XML cleanup for search results and pages
 node scripts/smoke-packaged.mjs      # end-to-end packaged app smoke
 node scripts/smoke-terminal.mjs      # terminal YOLO + dangerous command confirmation
 node scripts/smoke-final-answer.mjs  # empty-after-tool fallback

@@ -333,6 +333,7 @@ npm run typecheck    # проверка TypeScript
 npm run test:tools    # создание/редактирование DOCX и XLSX, PPTX с таблицами и диаграммами, PDF, поиск
 npm run test:mcp      # подключение тестового MCP-сервера
 npm run test:plugins  # встроенные плагины: погода, валюты, Википедия, праздники
+npm run test:web      # очистка HTML/XML из поиска и прочитанных страниц
 node scripts/smoke.mjs           # end-to-end тест UI в режиме разработки
 node scripts/smoke-en.mjs        # английский интерфейс: шаблоны, файлы, плагины
 node scripts/smoke-packaged.mjs  # end-to-end тест собранного приложения

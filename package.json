@@ -1,6 +1,6 @@
 {
   "name": "pomoshchnik",
-  "version": "1.1.2",
+  "version": "1.1.3",
   "description": "Assistant: desktop AI chat with BYOK, OAuth, MCP and documents",
   "main": "./out/main/index.js",
   "author": "Pomoshchnik",
@@ -13,6 +13,7 @@
     "test:tools": "tsx scripts/test-tools.ts",
     "test:mcp": "tsx scripts/test-mcp.ts",
     "test:plugins": "tsx scripts/test-plugins.ts",
+    "test:web": "tsx scripts/test-web.ts",
     "dist": "npm run build && electron-builder --win",
     "release": "npm run build && electron-builder --win nsis --publish always"
   },

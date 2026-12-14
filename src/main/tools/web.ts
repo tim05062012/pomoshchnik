@@ -23,6 +23,156 @@ export interface WebSearchResponse {
   results: WebSearchResult[]
 }
 
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+  laquo: '«',
+  raquo: '»',
+  mdash: '—',
+  ndash: '–',
+  hellip: '…',
+  copy: '©',
+  reg: '®',
+  trade: '™',
+  rsquo: '’',
+  lsquo: '‘',
+  ldquo: '“',
+  rdquo: '”',
+  middot: '·',
+  bull: '•',
+  times: '×',
+  deg: '°'
+}
+
+function decodeEntitiesOnce(value: string): string {
+  return value.replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]+);/gi, (match, code: string) => {
+    if (code.startsWith('#')) {
+      const point =
+        code[1] === 'x' || code[1] === 'X'
+          ? parseInt(code.slice(2), 16)
+          : parseInt(code.slice(1), 10)
+      if (Number.isFinite(point) && point > 0 && point <= 0x10ffff) {
+        try {
+          return String.fromCodePoint(point)
+        } catch {
+          return match
+        }
+      }
+      return match
+    }
+    return NAMED_ENTITIES[code.toLowerCase()] ?? match
+  })
+}
+
+/** Decodes HTML entities, including double-encoded ones like &amp;quot;. */
+function decodeEntities(value: string): string {
+  let text = value
+  for (let pass = 0; pass < 2; pass++) {
+    const next = decodeEntitiesOnce(text)
+    if (next === text) break
+    text = next
+  }
+  return text
+}
+
+/**
+ * Turns an HTML/XML snippet or title into clean plain text: removes tags,
+ * scripts and styles, decodes entities and collapses whitespace.
+ */
+export function cleanWebText(value: string): string {
+  if (!value) return ''
+  let text = value.replace(
+    /<(script|style|noscript|template|svg)[^>]*>[\s\S]*?<\/\1>/gi,
+    ' '
+  )
+  if (text.includes('<')) {
+    try {
+      const $ = load(`<div id="__assistant_root__">${text}</div>`)
+      text = $('#__assistant_root__').text()
+    } catch {
+      text = text.replace(/<[^>]*>/g, ' ')
+    }
+  }
+  return decodeEntities(text).replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim()
+}
+
+/**
+ * Removes raw HTML/XML tags that survive Markdown conversion, while keeping
+ * code fences and Markdown autolinks like <https://example.com> intact.
+ */
+function stripMarkupNoise(markdown: string): string {
+  const parts = markdown.split(/(```[\s\S]*?```)/g)
+  const cleaned = parts
+    .map((part, index) => {
+      if (index % 2 === 1) return part
+      const withoutTags = decodeEntities(part)
+        .replace(/<!--[\s\S]*?-->/g, '')
+        .replace(
+          /<(script|style|noscript|svg|iframe|template|object|embed)[^>]*>[\s\S]*?<\/\1>/gi,
+          ' '
+        )
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<\/?[a-zA-Z][a-zA-Z0-9-]*(?:\s[^<>]*)?\/?>/g, ' ')
+      return withoutTags
+    })
+    .join('')
+
+  return cleaned
+    .replace(/\u00a0/g, ' ')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+/** Converts RSS/Atom/sitemap or any XML document into readable text. */
+export function xmlToReadable(
+  xml: string,
+  fallbackTitle: string
+): { title: string; content: string } {
+  try {
+    const $ = load(xml, { xmlMode: true })
+    const root = $('rss, feed').first()
+    if (root.length) {
+      const feedTitle =
+        cleanWebText(root.find('channel > title, title').first().text()).slice(0, 300) ||
+        fallbackTitle
+      const items = root.find('item, entry').toArray()
+      const lines = items.slice(0, 30).map((element, index) => {
+        const node = $(element)
+        const title =
+          cleanWebText(node.find('title').first().text()).slice(0, 300) || `#${index + 1}`
+        const linkNode = node.find('link').first()
+        const link = (linkNode.text().trim() || linkNode.attr('href') || '').trim()
+        const description = cleanWebText(
+          node.find('description, summary, content').first().text()
+        ).slice(0, 2000)
+        const date = node.find('pubDate, updated, published').first().text().trim()
+        return `${index + 1}. ${title}${date ? ` (${date})` : ''}${
+          link ? `\n   ${link}` : ''
+        }${description ? `\n   ${description}` : ''}`
+      })
+      const content = lines.length
+        ? lines.join('\n\n')
+        : cleanWebText($.root().text()).slice(0, 25_000) || 'Лента не содержит записей.'
+      return { title: feedTitle, content }
+    }
+    const title = cleanWebText($('title').first().text()).slice(0, 300) || fallbackTitle
+    const content = cleanWebText($.root().text()).slice(0, 25_000)
+    return { title, content: content || 'Документ не содержит текстового содержимого.' }
+  } catch {
+    const content = cleanWebText(xml).slice(0, 25_000)
+    return {
+      title: fallbackTitle,
+      content: content || 'Документ не содержит текстового содержимого.'
+    }
+  }
+}
+
 function errorDetails(error: unknown): string {
   const any = error as any
   const parts = [
@@ -290,7 +440,15 @@ export async function searchWeb(
 
   for (const attempt of attempts) {
     try {
-      return await attempt()
+      const response = await attempt()
+      return {
+        engine: response.engine,
+        results: response.results.map((result) => ({
+          title: cleanWebText(result.title) || result.url,
+          url: result.url,
+          snippet: cleanWebText(result.snippet)
+        }))
+      }
     } catch (error) {
       errors.push(errorDetails(error))
     }
@@ -298,7 +456,7 @@ export async function searchWeb(
   throw new Error(`Поиск не удался. ${errors.join('; ')}`)
 }
 
-function htmlToMarkdown(html: string, url: string): { title: string; content: string } {
+export function htmlToMarkdown(html: string, url: string): { title: string; content: string } {
   const turndown = new TurndownService({
     headingStyle: 'atx',
     codeBlockStyle: 'fenced',
@@ -331,17 +489,19 @@ function htmlToMarkdown(html: string, url: string): { title: string; content: st
     content = turndown.turndown(htmlPart ?? '')
   }
 
-  content = content
-    .replace(/\n{3,}/g, '\n\n')
-    .replace(/[ \t]{2,}/g, ' ')
-    .trim()
+  content = stripMarkupNoise(
+    content
+      .replace(/\n{3,}/g, '\n\n')
+      .replace(/[ \t]{2,}/g, ' ')
+      .trim()
+  )
 
   if (!content) {
     const $ = load(html)
-    content = $('body').text().replace(/\s+/g, ' ').trim()
+    content = cleanWebText($('body').text())
   }
 
-  return { title: title || url, content }
+  return { title: cleanWebText(title) || url, content }
 }
 
 async function fetchPage(url: string): Promise<{ title: string; content: string }> {
@@ -372,10 +532,21 @@ async function fetchPage(url: string): Promise<{ title: string; content: string 
   const html = buffer.toString('utf8')
 
   if (contentType.includes('text/plain') || contentType.includes('application/json')) {
+    const textBody = decodeEntities(html.slice(0, 25_000))
     return {
       title: target.pathname.split('/').pop() || target.hostname,
-      content: html.slice(0, 25_000)
+      content: textBody.trim()
     }
+  }
+
+  const start = html.trimStart().slice(0, 400)
+  const looksLikeXml =
+    !contentType.includes('xhtml') &&
+    (contentType.includes('xml') ||
+      /^<\?xml[\s\S]{0,300}<(rss|feed|urlset|sitemapindex)\b/i.test(start) ||
+      /^<(rss|feed|urlset|sitemapindex)\b/i.test(start))
+  if (looksLikeXml) {
+    return xmlToReadable(html, target.pathname.split('/').pop() || target.hostname)
   }
 
   return htmlToMarkdown(html, target.toString())
@@ -454,10 +625,11 @@ export const webTools: ToolDefinition[] = [
       try {
         const page = await fetchPage(url)
         const limit = Math.min(Math.max(Number(args.max_chars) || 20000, 1000), 40000)
+        const rawContent = page.content.trim() || 'Страница не содержит текстового содержимого.'
         const content =
-          page.content.length > limit
-            ? page.content.slice(0, limit) + '\n\n…[страница обрезана]'
-            : page.content
+          rawContent.length > limit
+            ? rawContent.slice(0, limit) + '\n\n…[страница обрезана]'
+            : rawContent
         return {
           ok: true,
           summary: `Страница «${page.title}» (${url}):\n\n${content}`,

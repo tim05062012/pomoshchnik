@@ -1,12 +1,12 @@
 # Windows release
 
-Версия: **1.1.2**
+Версия: **1.1.3**
 
 ## Что публикуется
 
-- `Assistant-Setup-1.1.2.exe` — установщик (NSIS, per-user).
-- `Assistant-Portable-1.1.2.exe` — portable-версия без установки.
-- `Assistant-Setup-1.1.2.exe.blockmap` — дифференциальное обновление.
+- `Assistant-Setup-1.1.3.exe` — установщик (NSIS, per-user).
+- `Assistant-Portable-1.1.3.exe` — portable-версия без установки.
+- `Assistant-Setup-1.1.3.exe.blockmap` — дифференциальное обновление.
 - `SHA256SUMS.txt` — контрольные суммы.
 - `latest.yml` — автообновление.
 
@@ -28,7 +28,7 @@
 ## Выпуск
 
 ```powershell
-git tag v1.1.2
+git tag v1.1.3
 git push origin main --tags
 ```
 
