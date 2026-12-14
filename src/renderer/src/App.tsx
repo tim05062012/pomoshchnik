@@ -22,6 +22,7 @@ import type {
   SendMessagePayload,
   SyncChoiceState,
   ToolCallView,
+  ToolConfirmRequest,
   UiSettings,
   UpdateStatus
 } from '../../shared/types'
@@ -34,6 +35,7 @@ import { MeetingRecorder } from './components/MeetingRecorder'
 import { MessageBubble } from './components/MessageBubble'
 import { ModelSheet } from './components/ModelSheet'
 import { ChatMetaDialog } from './components/ChatMetaDialog'
+import { ToolConfirmDialog } from './components/ToolConfirmDialog'
 import { Onboarding } from './components/Onboarding'
 import { SettingsModal } from './components/SettingsModal'
 import { Sidebar } from './components/Sidebar'
@@ -77,6 +79,7 @@ export default function App(): React.JSX.Element {
   const [syncChoice, setSyncChoice] = useState<SyncChoiceState | null>(null)
   const [showModels, setShowModels] = useState(false)
   const [metaTarget, setMetaTarget] = useState<ConversationMeta | null>(null)
+  const [toolConfirm, setToolConfirm] = useState<ToolConfirmRequest | null>(null)
   const [showSettings, setShowSettings] = useState(false)
   const [showTemplates, setShowTemplates] = useState(false)
   const [showFiles, setShowFiles] = useState(false)
@@ -117,6 +120,10 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     void window.api.getSyncChoice().then(setSyncChoice).catch(() => undefined)
     return window.api.onSyncChoice((state) => setSyncChoice(state))
+  }, [])
+
+  useEffect(() => {
+    return window.api.onToolConfirm((request) => setToolConfirm(request))
   }, [])
 
   const notify = useCallback((message: string, kind: ToastKind = 'info') => {
@@ -924,6 +931,16 @@ export default function App(): React.JSX.Element {
             }}
             onSaved={handleSettingsSaved}
             notify={notify}
+          />
+        ) : null}
+
+        {toolConfirm ? (
+          <ToolConfirmDialog
+            request={toolConfirm}
+            onAnswer={(allowed) => {
+              void window.api.respondToolConfirm(toolConfirm.id, allowed)
+              setToolConfirm(null)
+            }}
           />
         ) : null}
 

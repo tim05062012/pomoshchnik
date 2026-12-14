@@ -17,6 +17,7 @@ import { searchWeb, webTools } from '../tools/web'
 import { docTools } from '../tools/docs'
 import { pdfTools } from '../tools/pdf'
 import { manageTools } from '../tools/manage'
+import { terminalTools } from '../tools/terminal'
 import { knowledgePrompt, knowledgeTools } from '../tools/knowledge'
 import { searchKnowledge } from '../rag'
 import { estimateTokens } from '../../shared/models'
@@ -48,7 +49,15 @@ const TOOL_RESULT_LIMIT = 60_000
 const TOOL_TIMEOUT = 180_000
 
 const builtinTools = new Map<string, ToolDefinition>(
-  [...fsTools, ...webTools, ...docTools, ...pdfTools, ...manageTools, ...knowledgeTools].map(
+  [
+    ...fsTools,
+    ...webTools,
+    ...docTools,
+    ...pdfTools,
+    ...manageTools,
+    ...knowledgeTools,
+    ...terminalTools
+  ].map(
     (tool) => [tool.name, tool]
   )
 )
@@ -352,7 +361,9 @@ async function buildHistory(
 
 function toolsForModel(): Array<Record<string, unknown>> {
   const tools: Array<Record<string, unknown>> = []
+  const terminalEnabled = getSettings().terminal.enabled
   for (const tool of builtinTools.values()) {
+    if (tool.name === 'run_command' && !terminalEnabled) continue
     tools.push({
       type: 'function',
       function: {
@@ -687,7 +698,8 @@ async function runAgent(
         temperature: provider.temperature,
         stream: true
       }
-      if (tools.length) {
+      // On the last allowed step the model must answer instead of calling tools again.
+      if (tools.length && step < MAX_STEPS - 1) {
         params.tools = tools
         params.tool_choice = 'auto'
       }
@@ -827,6 +839,58 @@ async function runAgent(
       }
 
       emit({ type: 'status', text: translate(locale, 'Думаю над результатом…') })
+    }
+
+    // Some models finish after a tool call without writing a single word.
+    // Ask once more for a plain answer, then fall back to the tool results.
+    if (!finalText.trim()) {
+      emit({ type: 'status', text: translate(locale, 'Формулирую ответ…') })
+      try {
+        messages.push({
+          role: 'system',
+          content:
+            locale === 'en'
+              ? 'Give the final answer now. Do not call any tools. Use the results above and answer the user directly, completely and in the user language.'
+              : 'Дай итоговый ответ сейчас. Не вызывай инструменты. Используй результаты выше и ответь пользователю напрямую, полностью и на языке пользователя.'
+        })
+        const fitted = fitMessages(messages, inputBudget)
+        const finalStream = await createStream(
+          client,
+          {
+            model: provider.model,
+            messages: fitted,
+            temperature: provider.temperature,
+            stream: true
+          },
+          signal
+        )
+        for await (const chunk of finalStream) {
+          if (signal.aborted) throw new Error('__aborted__')
+          const delta = chunk?.choices?.[0]?.delta
+          if (typeof delta?.content === 'string' && delta.content) {
+            finalText += delta.content
+            emit({ type: 'text-delta', text: delta.content })
+          }
+        }
+      } catch (error) {
+        if (signal.aborted) throw error
+        // Fall through to the tool-result fallback below.
+      }
+
+      if (!finalText.trim()) {
+        const lastDone = [...allCalls]
+          .reverse()
+          .find((call) => call.status === 'done' && call.summary?.trim())
+        finalText = lastDone?.summary?.trim()
+          ? `${translate(locale, 'Вот что удалось получить:')}\n\n${lastDone.summary
+              .trim()
+              .slice(0, 4000)}`
+          : translate(
+              locale,
+              'Модель не вернула ответ. Попробуйте повторить запрос или выбрать другую модель.'
+            )
+        emit({ type: 'text-delta', text: finalText })
+      }
     }
 
     if (signal.aborted) throw new Error('__aborted__')

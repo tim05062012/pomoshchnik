@@ -665,6 +665,25 @@ const EN: Record<string, string> = {
     'The block is irreversible. The only option is to turn the guard off in advance so the assistant cannot block chats.',
   'Устройства нашли друг друга': 'Devices found each other',
   'Поиск модели…': 'Search models…',
+  'Терминал': 'Terminal',
+  'Формулирую ответ…': 'Writing the answer…',
+  'Вот что удалось получить:': 'Here is what I found:',
+  'Модель не вернула ответ. Попробуйте повторить запрос или выбрать другую модель.':
+    'The model returned no answer. Try again or pick another model.',
+  'Подтверждение команд': 'Command confirmation',
+  'Только опасные': 'Dangerous only',
+  'Все команды': 'All commands',
+  'YOLO — без подтверждений': 'YOLO — no confirmations',
+  'Таймаут, секунд': 'Timeout, seconds',
+  'Агент сможет запускать git, npm, python и другие команды на этом компьютере.':
+    'The agent can run git, npm, python and other commands on this computer.',
+  'YOLO отключает подтверждения: модель сможет выполнить любую команду без вопроса. Используйте только если понимаете риск.':
+    'YOLO disables confirmations: the model can run any command without asking. Use only if you understand the risk.',
+  'Выполнить команду?': 'Run this command?',
+  'Запретить': 'Deny',
+  'Разрешить': 'Allow',
+  'Агент сможет выполнить эту команду на компьютере от вашего имени.':
+    'The agent will run this command on your computer with your permissions.',
   'Расход (оценка)': 'Usage (estimate)',
   'Чатов': 'Chats',
   'Сообщений': 'Messages',

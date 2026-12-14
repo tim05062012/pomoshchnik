@@ -51,6 +51,11 @@ const DEFAULT_SETTINGS: AppSettings = {
     insultGuard: true,
     blockMinutes: 10
   },
+  terminal: {
+    enabled: true,
+    confirmMode: 'dangerous',
+    timeoutSeconds: 60
+  },
   sync: {
     enabled: false,
     mode: 'folder',
@@ -344,6 +349,25 @@ function normalizeCompanion(raw: unknown): CompanionSettings {
   }
 }
 
+function normalizeTerminal(raw: unknown): AppSettings['terminal'] {
+  const value = (raw ?? {}) as Partial<AppSettings['terminal']>
+  return {
+    enabled: value.enabled !== false,
+    confirmMode:
+      value.confirmMode === 'all'
+        ? 'all'
+        : value.confirmMode === 'yolo'
+          ? 'yolo'
+          : 'dangerous',
+    timeoutSeconds:
+      typeof value.timeoutSeconds === 'number' &&
+      value.timeoutSeconds >= 5 &&
+      value.timeoutSeconds <= 300
+        ? Math.round(value.timeoutSeconds)
+        : DEFAULT_SETTINGS.terminal.timeoutSeconds
+  }
+}
+
 function normalizeUi(base: UiSettings, patch: Partial<UiSettings> | undefined): UiSettings {
   const merged = { ...base, ...(patch ?? {}) }
   return {
@@ -382,6 +406,7 @@ function mergeSettings(base: AppSettings, patch: Partial<AppSettings>): AppSetti
     knowledge: normalizeKnowledge({ ...base.knowledge, ...(patch.knowledge ?? {}) }),
     companion: normalizeCompanion({ ...base.companion, ...(patch.companion ?? {}) }),
     chat: normalizeChat({ ...base.chat, ...(patch.chat ?? {}) }),
+    terminal: normalizeTerminal({ ...base.terminal, ...(patch.terminal ?? {}) }),
     sync: normalizeSync({ ...base.sync, ...(patch.sync ?? {}) }),
     ui: normalizeUi(base.ui, patch.ui),
     onboardingDone:

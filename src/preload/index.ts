@@ -29,6 +29,7 @@ import type {
   SendMessageResult,
   SyncChoiceState,
   SyncStatus,
+  ToolConfirmRequest,
   TranscriptionResult,
   UpdateStatus
 } from '../shared/types'
@@ -85,6 +86,15 @@ const api = {
     ipcRenderer.invoke('settings:listModelDetails', provider, locale),
   getModelInfo: (): Promise<ModelInfo> => ipcRenderer.invoke('settings:modelInfo'),
 
+  onToolConfirm: (callback: (request: ToolConfirmRequest) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, request: ToolConfirmRequest): void => {
+      callback(request)
+    }
+    ipcRenderer.on('tool:confirm', listener)
+    return () => ipcRenderer.removeListener('tool:confirm', listener)
+  },
+  respondToolConfirm: (id: string, allowed: boolean): Promise<boolean> =>
+    ipcRenderer.invoke('tool:confirm:response', id, allowed),
   getSyncStatus: (): Promise<SyncStatus> => ipcRenderer.invoke('sync:status'),
   getSyncChoice: (): Promise<SyncChoiceState> => ipcRenderer.invoke('sync:choice'),
   syncChoose: (source: string): Promise<void> => ipcRenderer.invoke('sync:choose', source),

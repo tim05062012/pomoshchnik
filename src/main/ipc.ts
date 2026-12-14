@@ -56,6 +56,7 @@ import {
 } from './provider-client'
 import { checkForUpdates, getUpdateStatus, installUpdate } from './updater'
 import { completeOAuth, cancelOAuth, setOAuthStatusListener, startOAuth } from './oauth'
+import { resolveToolConfirmation, setToolConfirmBroadcaster } from './agent/confirm'
 import {
   getKnowledgeStatus,
   invalidateKnowledgeIndex,
@@ -130,6 +131,13 @@ export function registerIpc(): void {
   })
   setMqttChoiceListener((state) => {
     broadcast('sync:choice', state)
+  })
+  setToolConfirmBroadcaster((request) => {
+    broadcast('tool:confirm', request)
+  })
+  ipcMain.handle('tool:confirm:response', (_event, id: string, allowed: boolean) => {
+    resolveToolConfirmation(id, allowed)
+    return true
   })
 
   ipcMain.handle('settings:get', () => getSettings())

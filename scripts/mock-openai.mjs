@@ -29,6 +29,30 @@ function textOf(message) {
 }
 
 function buildToolCall(text) {
+  if (/empty after tool|пустой ответ/i.test(text)) {
+    return {
+      name: 'get_current_datetime',
+      args: {}
+    }
+  }
+  if (/allowed dangerous|разрешённ.*опасн/i.test(text)) {
+    return {
+      name: 'run_command',
+      args: { command: 'taskkill /f /im definitely-not-running.exe' }
+    }
+  }
+  if (/dangerous command|опасн.*команд/i.test(text)) {
+    return {
+      name: 'run_command',
+      args: { command: 'shutdown /s /t 0' }
+    }
+  }
+  if (/\b(run|execute)\b.*\bcommand\b|выполни.*команд/i.test(text)) {
+    return {
+      name: 'run_command',
+      args: { command: 'echo assistant-command-ok' }
+    }
+  }
   if (/плагин/i.test(text) && /установ|install/i.test(text)) {
     return {
       name: 'manage_plugins',
@@ -246,6 +270,14 @@ const server = http.createServer(async (req, res) => {
                   : toolName === 'manage_mcp'
                     ? 'MCP-сервер добавлен.'
                     : 'Готово! Я создал документ Word «Тест от помощника.docx». Откройте его кнопкой «Открыть».'
+
+      // Simulate a model that stops right after a tool call without any text.
+      if (
+        toolName === 'get_current_datetime' &&
+        /empty after tool|пустой ответ/i.test(textOf(lastUser))
+      ) {
+        text = ''
+      }
 
       for (let i = 0; i < text.length; i += 5) {
         await sleep(6)

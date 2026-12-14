@@ -41,6 +41,7 @@ import type {
   KnowledgeStatus,
   SyncSettings,
   SyncStatus,
+  TerminalSettings,
   McpServerSettings,
   McpServerStatus,
   PluginStatus,
@@ -117,6 +118,7 @@ export function SettingsModal({
   const [companion, setCompanion] = useState<CompanionSettings>(settings.companion)
   const [companionInfo, setCompanionInfo] = useState<CompanionInfo | null>(null)
   const [chat, setChat] = useState<ChatSettings>(settings.chat)
+  const [terminal, setTerminal] = useState<TerminalSettings>(settings.terminal)
   const [sync, setSync] = useState<SyncSettings>(settings.sync)
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null)
   const [syncBusy, setSyncBusy] = useState(false)
@@ -392,6 +394,7 @@ export function SettingsModal({
         knowledge,
         companion,
         chat,
+        terminal,
         sync,
         ui,
         mcpServers: parsed,
@@ -800,6 +803,73 @@ export function SettingsModal({
                     'Блокировка необратима. Единственный способ — заранее выключить защиту, тогда помощник не сможет блокировать чаты.'
                   )}
                 </div>
+                <div className="field">
+                  <span className="field-label">{t('Терминал')}</span>
+                  <div className="segmented">
+                    <button
+                      type="button"
+                      className={terminal.enabled ? 'active' : ''}
+                      onClick={() => setTerminal({ ...terminal, enabled: true })}
+                    >
+                      {t('Включён')}
+                    </button>
+                    <button
+                      type="button"
+                      className={!terminal.enabled ? 'active' : ''}
+                      onClick={() => setTerminal({ ...terminal, enabled: false })}
+                    >
+                      {t('Выключен')}
+                    </button>
+                  </div>
+                  <span className="field-hint">
+                    {t('Агент сможет запускать git, npm, python и другие команды на этом компьютере.')}
+                  </span>
+                </div>
+                {terminal.enabled ? (
+                  <>
+                    <label className="field">
+                      <span className="field-label">{t('Подтверждение команд')}</span>
+                      <select
+                        value={terminal.confirmMode}
+                        onChange={(event) =>
+                          setTerminal({
+                            ...terminal,
+                            confirmMode: event.target.value as TerminalSettings['confirmMode']
+                          })
+                        }
+                      >
+                        <option value="dangerous">{t('Только опасные')}</option>
+                        <option value="all">{t('Все команды')}</option>
+                        <option value="yolo">{t('YOLO — без подтверждений')}</option>
+                      </select>
+                    </label>
+                    <label className="field">
+                      <span className="field-label">{t('Таймаут, секунд')}</span>
+                      <input
+                        type="number"
+                        min={5}
+                        max={300}
+                        value={terminal.timeoutSeconds}
+                        onChange={(event) =>
+                          setTerminal({
+                            ...terminal,
+                            timeoutSeconds: Math.max(
+                              5,
+                              Math.min(300, Number(event.target.value) || 60)
+                            )
+                          })
+                        }
+                      />
+                    </label>
+                    {terminal.confirmMode === 'yolo' ? (
+                      <div className="info-box">
+                        {t(
+                          'YOLO отключает подтверждения: модель сможет выполнить любую команду без вопроса. Используйте только если понимаете риск.'
+                        )}
+                      </div>
+                    ) : null}
+                  </>
+                ) : null}
                 <UsagePanel model={settings.provider.model} />
               </section>
             ) : null}

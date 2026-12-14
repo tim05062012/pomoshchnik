@@ -285,10 +285,17 @@ export interface KnowledgeHit {
   score: number
 }
 
+export interface TerminalSettings {
+  enabled: boolean
+  confirmMode: 'dangerous' | 'all' | 'yolo'
+  timeoutSeconds: number
+}
+
 export interface AppSettings {
   provider: ProviderSettings
   providerProfiles: Record<string, ProviderSettings>
   search: SearchSettings
+  terminal: TerminalSettings
   workspace: string
   mcpServers: McpServerSettings[]
   plugins: PluginState[]
@@ -308,6 +315,14 @@ export interface McpServerStatus {
   toolCount: number
   tools: string[]
   error?: string
+}
+
+export interface ToolConfirmRequest {
+  id: string
+  command: string
+  cwd: string
+  reason?: string
+  mode: 'dangerous' | 'all' | 'yolo'
 }
 
 export interface PluginStatus {
