@@ -2025,6 +2025,159 @@ function ok(summary: string, file: string, ctx: Parameters<ToolDefinition['run']
   }
 }
 
+function presentationLines(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.map((item) => String(item ?? '').trim()).filter(Boolean)
+  }
+  if (typeof value !== 'string') return []
+  return value
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^\s*[-•*]\s*/, '').trim())
+    .filter(Boolean)
+}
+
+function parsePresentationBullets(value: unknown): string[] {
+  return presentationLines(value)
+}
+
+function parsePresentationStats(value: unknown): SlideStat[] | undefined {
+  if (Array.isArray(value)) {
+    const stats = value
+      .map((item: any) => ({
+        value: String(item?.value ?? ''),
+        label: String(item?.label ?? ''),
+        detail: item?.detail ? String(item.detail) : undefined
+      }))
+      .filter((item) => item.value || item.label)
+    return stats.length ? stats : undefined
+  }
+  if (typeof value !== 'string') return undefined
+  const stats: SlideStat[] = []
+  for (const line of presentationLines(value)) {
+    const parts = line.split('|').map((part) => part.trim())
+    if (parts.length < 2) {
+      const match = /^([^—–]+?)\s+[—–]\s+(.+)$/.exec(line)
+      if (match) stats.push({ value: match[1].trim(), label: match[2].trim() })
+      continue
+    }
+    if (!parts[0] && !parts[1]) continue
+    stats.push({
+      value: parts[0],
+      label: parts[1] ?? '',
+      detail: parts.slice(2).filter(Boolean).join(' | ') || undefined
+    })
+  }
+  return stats.length ? stats : undefined
+}
+
+function parsePresentationTable(
+  value: unknown
+): { headers?: string[]; rows?: string[][] } | undefined {
+  if (value && typeof value === 'object') {
+    const table = value as { headers?: unknown; rows?: unknown }
+    const headers = Array.isArray(table.headers) ? table.headers.map(String) : []
+    const rows = Array.isArray(table.rows)
+      ? (table.rows as unknown[]).map((row) =>
+          Array.isArray(row) ? row.map(String) : []
+        )
+      : []
+    if (!headers.length && !rows.length) return undefined
+    return { headers, rows }
+  }
+  if (typeof value !== 'string' || !value.trim()) return undefined
+  const lines = presentationLines(value)
+  if (!lines.length) return undefined
+  const cells = lines.map((line) => line.split('|').map((cell) => cell.trim()))
+  const width = Math.max(...cells.map((row) => row.length))
+  const normalized = cells.map((row) =>
+    Array.from({ length: width }, (_, index) => row[index] ?? '')
+  )
+  return { headers: normalized[0], rows: normalized.slice(1) }
+}
+
+function parsePresentationChart(input: {
+  chart?: unknown
+  chartType?: unknown
+  chartCategories?: unknown
+  chartSeries?: unknown
+}): SlideSpec['chart'] | undefined {
+  const legacy = input.chart as any
+  if (
+    legacy &&
+    typeof legacy === 'object' &&
+    Array.isArray(legacy.series) &&
+    legacy.series.length
+  ) {
+    const type =
+      legacy.type === 'line' ||
+      legacy.type === 'pie' ||
+      legacy.type === 'doughnut' ||
+      legacy.type === 'bar'
+        ? legacy.type
+        : 'bar'
+    const categories = Array.isArray(legacy.categories)
+      ? legacy.categories.map(String)
+      : []
+    const series = legacy.series
+      .map((item: any) => ({
+        name: String(item?.name ?? ''),
+        values: Array.isArray(item?.values)
+          ? item.values.map((cell: unknown) => Number(cell) || 0)
+          : []
+      }))
+      .filter((item: { values: number[] }) => item.values.length)
+    if (series.length) return { type, categories, series }
+  }
+
+  const rawType = String(input.chartType ?? '').trim()
+  const type =
+    rawType === 'line' || rawType === 'pie' || rawType === 'doughnut' || rawType === 'bar'
+      ? rawType
+      : 'bar'
+  const categoriesRaw =
+    typeof input.chartCategories === 'string'
+      ? input.chartCategories.trim()
+      : Array.isArray(input.chartCategories)
+        ? input.chartCategories.map(String).join('|')
+        : ''
+  const separator = categoriesRaw.includes('|') ? '|' : ','
+  let categories = categoriesRaw
+    ? categoriesRaw
+        .split(separator)
+        .map((item) => item.trim())
+        .filter(Boolean)
+    : []
+  const seriesLines =
+    typeof input.chartSeries === 'string'
+      ? input.chartSeries
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean)
+      : Array.isArray(input.chartSeries)
+        ? input.chartSeries.map(String)
+        : []
+  const series: Array<{ name: string; values: number[] }> = []
+  for (const line of seriesLines) {
+    let name = 'Значение'
+    let valuesPart = line
+    const match = /^([^:=]+)[:=]\s*(.+)$/.exec(line)
+    if (match) {
+      name = match[1].trim()
+      valuesPart = match[2].trim()
+    }
+    const values = valuesPart
+      .split(/[,;|]/)
+      .map((item) => Number(item.trim().replace(',', '.')))
+      .filter((cell) => Number.isFinite(cell))
+    if (values.length) series.push({ name, values })
+  }
+  if (!series.length) return undefined
+  if (!categories.length) {
+    categories = series[0].values.map((_, index) => String(index + 1))
+  }
+  return { type, categories, series }
+}
+
 export const docTools: ToolDefinition[] = [
   {
     name: 'create_document',
@@ -2088,9 +2241,9 @@ export const docTools: ToolDefinition[] = [
             properties: {
               name: { type: 'string', description: 'Название листа.' },
               rows: {
-                type: 'array',
-                description: 'Строки. Каждая строка — массив значений.',
-                items: { type: 'array', items: {} }
+                type: 'string',
+                description:
+                  'Строки листа: каждая строка с новой строки, ячейки через |. Первая строка — заголовки. Формулы начинаются с =.'
               }
             },
             required: ['name', 'rows'],
@@ -2112,12 +2265,27 @@ export const docTools: ToolDefinition[] = [
         )
         ensureParent(target)
         const sheets = Array.isArray(args.sheets)
-          ? (args.sheets as Array<{ name?: string; rows?: unknown[] }>).map((sheet) => ({
-              name: String(sheet.name ?? 'Лист'),
-              rows: Array.isArray(sheet.rows)
-                ? sheet.rows.map((row) => (Array.isArray(row) ? row : [row]))
-                : []
-            }))
+          ? (args.sheets as Array<{ name?: string; rows?: unknown }>).map((sheet) => {
+              let rows: unknown[][] = []
+              if (Array.isArray(sheet.rows)) {
+                rows = sheet.rows.map((row) => (Array.isArray(row) ? row : [row]))
+              } else if (typeof sheet.rows === 'string') {
+                rows = sheet.rows
+                  .split(/\r?\n/)
+                  .map((line) => line.trim())
+                  .filter(Boolean)
+                  .map((line) =>
+                    line.split('|').map((cell) => {
+                      const value = cell.trim()
+                      if (/^-?\d+(?:[.,]\d+)?$/.test(value)) {
+                        return Number(value.replace(',', '.'))
+                      }
+                      return value
+                    })
+                  )
+              }
+              return { name: String(sheet.name ?? 'Лист'), rows }
+            })
           : []
         const buffer = await buildXlsx(sheets)
         fs.writeFileSync(target, buffer)
@@ -2139,7 +2307,7 @@ export const docTools: ToolDefinition[] = [
   {
     name: 'create_presentation',
     description:
-      'Создать современную презентацию PowerPoint (.pptx). Делай её визуально богатой и разнообразной, а не одинаковые слайды: 6–12 слайдов, чередуй макеты. Обязательно используй разные типы слайдов: title + section (разделы), bullets, cards (2–4 коротких тезиса «Заголовок: описание»), stats (2–4 крупные цифры с подписями), image-right/image-left/full-image с imageQuery (тематические фото подбираются автоматически), quote, table (сравнение/данные), chart (bar/line/pie/doughnut для цифр). Для каждого слайда дай kicker (короткая надстрочная метка), короткий title, 3–5 ёмких тезисов, а где уместно — notes для доклада. Подбери theme под настроение: warm, navy, forest, minimal, midnight, violet, sunset, ocean. Титульный слайд создаётся автоматически.',
+      'Создать современную презентацию PowerPoint (.pptx). Делай её визуально богатой и разнообразной, а не одинаковые слайды: 6–12 слайдов, чередуй макеты. Обязательно используй разные типы слайдов: section (разделы), bullets, cards (2–4 коротких тезиса «Заголовок: описание»), stats (2–4 крупные цифры с подписями), image-right/image-left/full-image с imageQuery (тематические фото подбираются автоматически), quote, таблица (table строкой) и chart (chartType + chartCategories + chartSeries). Для каждого слайда дай kicker (короткая надстрочная метка), короткий title, 3–5 ёмких тезисов в bullets (каждый с новой строки) и notes для доклада. Подбери theme под настроение: warm, navy, forest, minimal, midnight, violet, sunset, ocean. Титульный слайд создаётся автоматически.',
     parameters: {
       type: 'object',
       properties: {
@@ -2160,79 +2328,44 @@ export const docTools: ToolDefinition[] = [
               title: { type: 'string', description: 'Заголовок слайда.' },
               kicker: { type: 'string', description: 'Короткая надстрочная метка над заголовком (необязательно).' },
               subtitle: { type: 'string', description: 'Подзаголовок или пояснение (для section/quote/full-image).' },
-              bullets: {
-                type: 'array',
-                items: { type: 'string' },
-                description: 'Тезисы слайда. Для cards формат «Заголовок: короткое описание».'
-              },
-              text: {
-                type: 'string',
-                description: 'Дополнительный текст или цитата (необязательно).'
-              },
-              notes: { type: 'string', description: 'Заметки докладчика (необязательно).' },
-              imagePath: {
-                type: 'string',
-                description: 'Путь к картинке внутри рабочей папки (необязательно).'
-              },
-              imageUrl: {
-                type: 'string',
-                description: 'Прямая ссылка на картинку для слайда (необязательно).'
-              },
-              imageQuery: {
-                type: 'string',
-                description: 'Поисковый запрос для автоматического подбора тематического фото (например «space nebula»). Используй для 2–4 слайдов.'
-              },
-              stats: {
-                type: 'array',
-                description: 'Крупные цифры для макета stats.',
-                items: {
-                  type: 'object',
-                  properties: {
-                    value: { type: 'string', description: 'Крупное значение, например «98%» или «12,4 млрд».' },
-                    label: { type: 'string', description: 'Подпись к цифре.' },
-                    detail: { type: 'string', description: 'Короткое пояснение (необязательно).' }
-                  },
-                  required: ['value', 'label']
-                }
-              },
               layout: {
                 type: 'string',
                 enum: ['bullets', 'cards', 'stats', 'image-right', 'image-left', 'full-image', 'section', 'quote'],
                 description: 'Макет слайда.'
               },
-              table: {
-                type: 'object',
-                properties: {
-                  headers: { type: 'array', items: { type: 'string' } },
-                  rows: {
-                    type: 'array',
-                    items: { type: 'array', items: { type: 'string' } }
-                  }
-                },
-                description: 'Таблица на слайде (необязательно).'
+              bullets: {
+                type: 'string',
+                description: 'Тезисы слайда — каждый тезис с новой строки. Для cards формат «Заголовок: короткое описание».'
               },
-              chart: {
-                type: 'object',
-                properties: {
-                  type: {
-                    type: 'string',
-                    enum: ['bar', 'line', 'pie', 'doughnut']
-                  },
-                  categories: { type: 'array', items: { type: 'string' } },
-                  series: {
-                    type: 'array',
-                    items: {
-                      type: 'object',
-                      properties: {
-                        name: { type: 'string' },
-                        values: { type: 'array', items: { type: 'number' } }
-                      },
-                      required: ['name', 'values']
-                    }
-                  }
-                },
-                required: ['type', 'categories', 'series'],
-                description: 'Диаграмма на слайде (необязательно).'
+              text: {
+                type: 'string',
+                description: 'Дополнительный текст или цитата (для quote — текст цитаты, для content — абзац).'
+              },
+              notes: { type: 'string', description: 'Заметки докладчика (необязательно).' },
+              imageQuery: {
+                type: 'string',
+                description: 'Поисковый запрос для автоматического подбора тематического фото (например «healthy food vegetables»). Используй для 2–4 слайдов.'
+              },
+              stats: {
+                type: 'string',
+                description: 'Для layout=stats: каждый показатель с новой строки в формате «Значение | Подпись | Пояснение».'
+              },
+              table: {
+                type: 'string',
+                description: 'Для таблицы: каждая строка с новой строки, ячейки через |. Первая строка — заголовки столбцов.'
+              },
+              chartType: {
+                type: 'string',
+                enum: ['bar', 'line', 'pie', 'doughnut'],
+                description: 'Тип диаграммы (вместе с chartCategories и chartSeries).'
+              },
+              chartCategories: {
+                type: 'string',
+                description: 'Подписи категорий диаграммы через запятую или |.'
+              },
+              chartSeries: {
+                type: 'string',
+                description: 'Ряды данных диаграммы: каждый ряд с новой строки в формате «Название: 10, 20, 30».'
               }
             },
             required: ['title'],
@@ -2282,20 +2415,12 @@ export const docTools: ToolDefinition[] = [
             title: String(slide.title ?? ''),
             kicker: slide.kicker ? String(slide.kicker) : undefined,
             subtitle: slide.subtitle ? String(slide.subtitle) : undefined,
-            bullets: Array.isArray(slide.bullets)
-              ? slide.bullets.map((b: unknown) => String(b))
-              : [],
+            bullets: parsePresentationBullets(slide.bullets),
             text: slide.text ? String(slide.text) : undefined,
             notes: slide.notes ? String(slide.notes) : undefined,
             imagePath,
             imageCredit,
-            stats: Array.isArray(slide.stats)
-              ? slide.stats.map((item: any) => ({
-                  value: String(item?.value ?? ''),
-                  label: String(item?.label ?? ''),
-                  detail: item?.detail ? String(item.detail) : undefined
-                }))
-              : undefined,
+            stats: parsePresentationStats(slide.stats),
             layout:
               slide.layout === 'image-right' ||
               slide.layout === 'image-left' ||
@@ -2307,42 +2432,43 @@ export const docTools: ToolDefinition[] = [
               slide.layout === 'bullets'
                 ? slide.layout
                 : undefined,
-            table:
-              slide.table && typeof slide.table === 'object'
-                ? {
-                    headers: Array.isArray(slide.table.headers)
-                      ? slide.table.headers.map(String)
-                      : [],
-                    rows: Array.isArray(slide.table.rows)
-                      ? slide.table.rows.map((row: unknown[]) =>
-                          Array.isArray(row) ? row.map(String) : []
-                        )
-                      : []
-                  }
-                : undefined,
-            chart:
-              slide.chart && typeof slide.chart === 'object'
-                ? {
-                    type:
-                      slide.chart.type === 'line' ||
-                      slide.chart.type === 'pie' ||
-                      slide.chart.type === 'doughnut'
-                        ? slide.chart.type
-                        : 'bar',
-                    categories: Array.isArray(slide.chart.categories)
-                      ? slide.chart.categories.map(String)
-                      : [],
-                    series: Array.isArray(slide.chart.series)
-                      ? slide.chart.series.map((item: any) => ({
-                          name: String(item.name ?? ''),
-                          values: Array.isArray(item.values)
-                            ? item.values.map((value: unknown) => Number(value) || 0)
-                            : []
-                        }))
-                      : []
-                  }
-                : undefined
+            table: parsePresentationTable(slide.table),
+            chart: parsePresentationChart({
+              chart: slide.chart,
+              chartType: slide.chartType,
+              chartCategories: slide.chartCategories,
+              chartSeries: slide.chartSeries
+            })
           })
+        }
+        if (!slides.length) {
+          return {
+            ok: false,
+            summary:
+              ctx.locale === 'en'
+                ? 'Could not create the presentation: no slides were provided.'
+                : 'Не удалось создать презентацию: не передано ни одного слайда.'
+          }
+        }
+        const hasContent = slides.some((slide) =>
+          Boolean(
+            slide.bullets?.length ||
+              slide.text ||
+              slide.stats?.length ||
+              slide.imagePath ||
+              (slide.table &&
+                (slide.table.headers?.length || slide.table.rows?.length)) ||
+              slide.chart?.series?.length
+          )
+        )
+        if (!hasContent) {
+          return {
+            ok: false,
+            summary:
+              ctx.locale === 'en'
+                ? 'Could not create the presentation: slides have no content. Add bullets (one point per line), text, stats, table or chart.'
+                : 'Не удалось создать презентацию: на слайдах нет содержимого. Добавь bullets (каждый тезис с новой строки), text, stats, table или chart.'
+          }
         }
         const theme =
           typeof args.theme === 'string' &&

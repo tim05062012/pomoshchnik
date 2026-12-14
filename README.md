@@ -201,6 +201,7 @@ npm run test:mcp     # test MCP server connection
 npm run test:plugins # built-in plugins
 npm run test:web     # HTML/XML cleanup for search results and pages
 npm run test:dsml    # DSML tool-call parsing for DeepSeek gateways
+npm run test:presentation # flat string args for presentations
 node scripts/smoke-packaged.mjs      # end-to-end packaged app smoke
 node scripts/smoke-terminal.mjs      # terminal YOLO + dangerous command confirmation
 node scripts/smoke-final-answer.mjs  # empty-after-tool fallback
