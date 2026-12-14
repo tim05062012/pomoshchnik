@@ -45,7 +45,8 @@ export function providerHeaders(
   if (presetId === 'opencode-go') {
     return {
       'x-opencode-session': OPENCODE_SESSION,
-      'User-Agent': 'Assistant/0.5.7'
+      'User-Agent': 'Assistant/1.2',
+      ...(provider.oauth?.orgId ? { 'x-opencode-org-id': provider.oauth.orgId } : {})
     }
   }
   if (presetId === 'github-copilot') {
@@ -109,14 +110,18 @@ export interface UsageMeter {
 export async function getOpencodeUsage(
   provider: ProviderSettings
 ): Promise<Record<string, UsageMeter> | null> {
-  const base = normalizeBaseUrl(provider.baseUrl)
+  let active = provider
+  if (active.authMethod === 'oauth') {
+    active = await ensureOAuthToken(active)
+  }
+  const base = normalizeBaseUrl(active.baseUrl)
   const root = base.replace(/\/openai\/v1$/, '').replace(/\/v1$/, '')
-  const token = provider.authMethod === 'oauth' ? provider.oauth?.accessToken : provider.apiKey
+  const token = active.authMethod === 'oauth' ? active.oauth?.accessToken : active.apiKey
   if (!token) return null
   const response = await fetch(`${root}/v1/usage`, {
     headers: {
       Authorization: `Bearer ${token}`,
-      ...(providerHeaders(provider) ?? {})
+      ...(providerHeaders(active) ?? {})
     },
     signal: AbortSignal.timeout(20_000)
   })

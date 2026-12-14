@@ -119,6 +119,8 @@ export interface OAuthTokens {
   clientId?: string
   email?: string
   accountId?: string
+  /** OpenCode Console workspace / organization id for OAuth tokens. */
+  orgId?: string
   scope?: string
 }
 

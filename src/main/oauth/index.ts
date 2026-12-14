@@ -13,6 +13,7 @@ import { beginOpenRouterOAuth } from './openrouter'
 import {
   beginOpenCodeOAuth,
   cancelOpenCodePolling,
+  fetchOpenCodeWorkspace,
   refreshOpenCodeOAuth,
   startOpenCodePolling
 } from './opencode'
@@ -248,6 +249,29 @@ export async function ensureOAuthToken(
   provider: ProviderSettings
 ): Promise<ProviderSettings> {
   if (provider.authMethod !== 'oauth' || !provider.oauth?.accessToken) return provider
+  const preset = getProviderPreset(provider.presetId)
+  if (preset.oauth === 'opencode' && !provider.oauth.orgId) {
+    try {
+      const workspace = await fetchOpenCodeWorkspace(
+        provider.oauth.accessToken,
+        provider.oauth.orgId
+      )
+      if (workspace.orgId) {
+        const tokens: OAuthTokens = {
+          ...provider.oauth,
+          orgId: workspace.orgId,
+          email: workspace.email ?? provider.oauth.email
+        }
+        const active = getSettings().provider
+        if (active.presetId === provider.presetId) {
+          return updateActiveProviderOAuth(tokens)
+        }
+        return { ...provider, oauth: tokens }
+      }
+    } catch {
+      // Fall through: the request will report a clear error if the workspace is still unknown.
+    }
+  }
   const expires = provider.oauth.expiresAt ?? 0
   if (expires && expires > Date.now() + 90_000) return provider
   if (!provider.oauth.refreshToken) return provider

@@ -349,6 +349,9 @@ async function searchDuckDuckGo(
     'https://lite.duckduckgo.com/lite/?q=' + encodeURIComponent(query),
     { headers: { Accept: 'text/html' } }
   )
+  if (liteRes.status === 202) {
+    throw new Error('DuckDuckGo HTTP 202 (challenge)')
+  }
   if (liteRes.ok) {
     const liteHtml = await liteRes.text()
     const $lite = load(liteHtml)
@@ -393,13 +396,31 @@ async function searchDuckDuckGo(
   return { engine: 'DuckDuckGo', results }
 }
 
+function decodeBingUrl(href: string): string {
+  if (!href) return ''
+  try {
+    const url = new URL(href, 'https://www.bing.com')
+    if (/(^|\.)bing\.com$/i.test(url.hostname) && url.pathname.startsWith('/ck/a')) {
+      const raw = url.searchParams.get('u') ?? ''
+      const encoded = raw.startsWith('a1') ? raw.slice(2) : raw
+      if (!encoded) return ''
+      const base64 = encoded.replace(/-/g, '+').replace(/_/g, '/')
+      const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4)
+      const decoded = Buffer.from(padded, 'base64').toString('utf8')
+      return /^https?:\/\//i.test(decoded) ? decoded : ''
+    }
+    return /^https?:\/\//i.test(url.toString()) ? url.toString() : ''
+  } catch {
+    return ''
+  }
+}
+
 async function searchBing(query: string, maxResults: number): Promise<WebSearchResponse> {
   const res = await fetchText(
-    'https://www.bing.com/search?q=' + encodeURIComponent(query) + '&setlang=ru',
+    `https://www.bing.com/search?q=${encodeURIComponent(query)}&mkt=ru-RU&setlang=ru&cc=ru&count=${maxResults}`,
     {
       headers: {
-        Accept: 'text/html,application/xhtml+xml',
-        Cookie: 'SRCHHPGUSR=SRCHLANG=ru'
+        Accept: 'text/html,application/xhtml+xml'
       }
     }
   )
@@ -411,16 +432,194 @@ async function searchBing(query: string, maxResults: number): Promise<WebSearchR
   $('li.b_algo').each((_, el) => {
     if (results.length >= maxResults) return
     const link = $(el).find('h2 a').first()
-    const title = link.text().trim()
-    const url = link.attr('href') ?? ''
-    const snippet =
-      $(el).find('.b_caption p').first().text().trim() ||
-      $(el).find('.b_lineclamp2, .b_lineclamp3, .b_lineclamp4').first().text().trim()
-    if (title && /^https?:/i.test(url)) results.push({ title, url, snippet })
+    const title = cleanWebText(link.text())
+    const url = decodeBingUrl(link.attr('href') ?? '')
+    const snippet = cleanWebText(
+      $(el).find('.b_caption p').first().text() ||
+        $(el).find('.b_lineclamp2, .b_lineclamp3, .b_lineclamp4').first().text()
+    )
+    if (!title || !url || results.some((item) => item.url === url)) return
+    results.push({ title, url, snippet })
   })
 
   if (!results.length) throw new Error('Bing не вернул результаты')
   return { engine: 'Bing', results }
+}
+
+async function searchSeznam(query: string, maxResults: number): Promise<WebSearchResponse> {
+  const res = await fetchText(`https://search.seznam.cz/?q=${encodeURIComponent(query)}`, {
+    headers: { Accept: 'text/html,application/xhtml+xml' }
+  })
+  if (!res.ok) throw new Error(`Seznam: HTTP ${res.status}`)
+  const html = await res.text()
+  const $ = load(html)
+  const results: WebSearchResult[] = []
+  $('h3 a').each((_, el) => {
+    if (results.length >= maxResults) return
+    const link = $(el)
+    const url = (link.attr('href') ?? '').trim()
+    const title = cleanWebText(link.text())
+    if (!title || !/^https?:\/\//i.test(url)) return
+    let hostname = ''
+    try {
+      hostname = new URL(url).hostname
+    } catch {
+      return
+    }
+    if (/(^|\.)seznam\.cz$/i.test(hostname)) return
+    if (results.some((item) => item.url === url)) return
+    const block = link.closest('div')
+    let snippet = ''
+    block.children().each((_, child) => {
+      const node = $(child)
+      if (node.is('h3') || node.find('h3').length || node.find('a').length) return
+      const text = cleanWebText(node.text())
+      if (text.length > snippet.length) snippet = text
+    })
+    results.push({ title, url, snippet })
+  })
+  if (!results.length) throw new Error('Seznam не вернул результаты')
+  return { engine: 'Seznam', results }
+}
+
+const SEARCH_STOPWORDS = new Set([
+  'the', 'and', 'for', 'with', 'what', 'how', 'are', 'was', 'from', 'that', 'this',
+  'news', 'latest', 'today', 'now', 'new', 'best', 'top', 'guide', 'review',
+  'как', 'что', 'где', 'когда', 'какая', 'какой', 'какие', 'почему', 'или', 'для', 'про',
+  'это', 'мне', 'нам', 'его', 'она', 'они', 'уже', 'ещё', 'еще', 'самый', 'самая',
+  'новости', 'сегодня', 'сейчас', 'последние', 'обзор', 'лучшие', 'лучший', 'топ'
+])
+
+function queryStems(query: string): string[] {
+  const tokens = query
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((token) => /^[a-zа-я]+$/i.test(token) && token.length >= 3 && !SEARCH_STOPWORDS.has(token))
+  return [...new Set(tokens.map((token) => token.slice(0, Math.min(token.length, 5))))]
+}
+
+function filterRelevant(query: string, results: WebSearchResult[]): WebSearchResult[] {
+  const stems = queryStems(query)
+  if (!stems.length) return results
+  return results.filter((item) => {
+    const haystack = `${item.title} ${item.snippet} ${item.url}`.toLowerCase().replace(/ё/g, 'е')
+    return stems.some((stem) => haystack.includes(stem))
+  })
+}
+
+async function searchWikipedia(query: string, maxResults: number): Promise<WebSearchResponse> {
+  const lang = /[а-яё]/i.test(query) ? 'ru' : 'en'
+  const url =
+    `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&format=json` +
+    `&srlimit=${maxResults}&srprop=snippet&srsearch=${encodeURIComponent(query)}`
+  const res = await fetch(url, {
+    headers: {
+      'User-Agent': 'Assistant/1.4 (desktop assistant; search fallback)',
+      Accept: 'application/json'
+    },
+    signal: AbortSignal.timeout(20_000)
+  })
+  if (!res.ok) throw new Error(`Wikipedia: HTTP ${res.status}`)
+  const data = (await res.json()) as {
+    query?: { search?: Array<{ title?: string; snippet?: string }> }
+  }
+  const results = (data.query?.search ?? [])
+    .filter((item) => item.title)
+    .slice(0, maxResults)
+    .map((item) => ({
+      title: cleanWebText(item.title ?? ''),
+      url: `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(
+        (item.title ?? '').replace(/\s+/g, '_')
+      )}`,
+      snippet: cleanWebText(item.snippet ?? '')
+    }))
+  if (!results.length) throw new Error('Wikipedia не нашла статьи')
+  return { engine: 'Wikipedia', results }
+}
+
+async function searchBingNews(query: string, maxResults: number): Promise<WebSearchResponse> {
+  const res = await fetchText(
+    `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=RSS&mkt=ru-RU&setlang=ru&cc=ru`,
+    { headers: { Accept: 'application/rss+xml,application/xml,text/xml' } }
+  )
+  if (!res.ok) throw new Error(`Bing News: HTTP ${res.status}`)
+  const xml = await res.text()
+  const $ = load(xml, { xmlMode: true })
+  const results: WebSearchResult[] = []
+  $('item').each((_, el) => {
+    if (results.length >= maxResults) return
+    const title = cleanWebText($(el).find('title').first().text())
+    const rawLink = ($(el).find('link').first().text() || '').trim()
+    let url = rawLink
+    try {
+      const parsed = new URL(rawLink)
+      const target = parsed.searchParams.get('url')
+      if (target && /^https?:\/\//i.test(target)) url = target
+    } catch {
+      // keep raw link
+    }
+    const snippet = cleanWebText($(el).find('description').first().text())
+    if (!title || !/^https?:\/\//i.test(url) || results.some((item) => item.url === url)) return
+    results.push({ title, url, snippet })
+  })
+  if (!results.length) throw new Error('Bing News не вернул результаты')
+  return { engine: 'Bing News', results }
+}
+
+async function searchBingRss(query: string, maxResults: number): Promise<WebSearchResponse> {
+  const res = await fetchText(
+    `https://www.bing.com/search?format=rss&q=${encodeURIComponent(query)}&mkt=ru-RU&setlang=ru&cc=ru&count=${maxResults}`,
+    { headers: { Accept: 'application/rss+xml,application/xml,text/xml' } }
+  )
+  if (!res.ok) throw new Error(`Bing RSS: HTTP ${res.status}`)
+  const xml = await res.text()
+  const $ = load(xml, { xmlMode: true })
+  const results: WebSearchResult[] = []
+  $('item').each((_, el) => {
+    if (results.length >= maxResults) return
+    const title = cleanWebText($(el).find('title').first().text())
+    const url = ($(el).find('link').first().text() || '').trim()
+    const snippet = cleanWebText($(el).find('description').first().text())
+    if (!title || !/^https?:\/\//i.test(url) || results.some((item) => item.url === url)) return
+    results.push({ title, url, snippet })
+  })
+  if (!results.length) throw new Error('Bing RSS не вернул результаты')
+  return { engine: 'Bing', results }
+}
+
+const searchCache = new Map<
+  string,
+  { at: number; response: WebSearchResponse }
+>()
+const SEARCH_CACHE_TTL = 10 * 60 * 1000
+
+let ddgQueue: Promise<unknown> = Promise.resolve()
+let ddgLastCall = 0
+let ddgCooldownUntil = 0
+
+async function withDdgSlot<T>(task: () => Promise<T>): Promise<T> {
+  if (Date.now() < ddgCooldownUntil) {
+    throw new Error('DuckDuckGo временно ограничил запросы')
+  }
+  let release: () => void = () => undefined
+  const previous = ddgQueue
+  ddgQueue = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await previous
+  try {
+    const waitMs = Math.max(0, ddgLastCall + 1800 - Date.now())
+    if (waitMs) await new Promise((resolve) => setTimeout(resolve, waitMs))
+    ddgLastCall = Date.now()
+    return await task()
+  } finally {
+    release()
+  }
+}
+
+function markDdgCooldown(): void {
+  ddgCooldownUntil = Date.now() + 60_000
 }
 
 export async function searchWeb(
@@ -430,25 +629,53 @@ export async function searchWeb(
 ): Promise<WebSearchResponse> {
   const errors: string[] = []
   const limit = Math.min(Math.max(maxResults || 6, 1), 10)
+  const cacheKey = `${keys.tavilyKey ? 't' : ''}${keys.braveKey ? 'b' : ''}${keys.searxUrl ?? ''}|${query
+    .trim()
+    .toLowerCase()}|${limit}`
+  const cached = searchCache.get(cacheKey)
+  if (cached && Date.now() - cached.at < SEARCH_CACHE_TTL) {
+    return cached.response
+  }
 
   const attempts: Array<() => Promise<WebSearchResponse>> = []
   if (keys.tavilyKey) attempts.push(() => searchTavily(query, limit, keys.tavilyKey!))
   if (keys.braveKey) attempts.push(() => searchBrave(query, limit, keys.braveKey!))
   if (keys.searxUrl) attempts.push(() => searchSearx(query, limit, keys.searxUrl!))
-  attempts.push(() => searchDuckDuckGo(query, limit))
+  attempts.push(() =>
+    withDdgSlot(async () => {
+      try {
+        return await searchDuckDuckGo(query, limit)
+      } catch (error) {
+        const message = errorDetails(error)
+        if (/HTTP 202|anomaly|не вернул результаты/i.test(message)) markDdgCooldown()
+        throw error
+      }
+    })
+  )
   attempts.push(() => searchBing(query, limit))
+  attempts.push(() => searchBingRss(query, limit))
+  attempts.push(() => searchBingNews(query, limit))
+  attempts.push(() => searchSeznam(query, limit))
+  attempts.push(() => searchWikipedia(query, limit))
 
   for (const attempt of attempts) {
     try {
       const response = await attempt()
-      return {
-        engine: response.engine,
-        results: response.results.map((result) => ({
-          title: cleanWebText(result.title) || result.url,
-          url: result.url,
-          snippet: cleanWebText(result.snippet)
-        }))
-      }
+      const cleanResults = response.results.map((result) => ({
+        title: cleanWebText(result.title) || result.url,
+        url: result.url,
+        snippet: cleanWebText(result.snippet)
+      }))
+      const filtered =
+        response.engine === 'Bing' ||
+        response.engine === 'Bing News' ||
+        response.engine === 'Seznam'
+          ? filterRelevant(query, cleanResults)
+          : cleanResults
+      if (!filtered.length) throw new Error(`${response.engine} вернул нерелевантные результаты`)
+      const finalResponse = { engine: response.engine, results: filtered }
+      searchCache.set(cacheKey, { at: Date.now(), response: finalResponse })
+      return finalResponse
     } catch (error) {
       errors.push(errorDetails(error))
     }

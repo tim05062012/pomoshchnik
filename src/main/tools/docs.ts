@@ -619,14 +619,33 @@ export async function buildXlsx(
   return Buffer.from(buffer)
 }
 
+interface SlideStat {
+  value?: string
+  label?: string
+  detail?: string
+}
+
 interface SlideSpec {
   title?: string
+  kicker?: string
+  subtitle?: string
   bullets?: string[]
   text?: string
   notes?: string
   imagePath?: string
   imageUrl?: string
-  layout?: 'bullets' | 'image-right' | 'image-left' | 'full-image' | 'section' | 'quote'
+  imageQuery?: string
+  imageCredit?: string
+  layout?:
+    | 'bullets'
+    | 'cards'
+    | 'stats'
+    | 'image-right'
+    | 'image-left'
+    | 'full-image'
+    | 'section'
+    | 'quote'
+  stats?: SlideStat[]
   table?: { headers?: string[]; rows?: string[][] }
   chart?: {
     type: 'bar' | 'line' | 'pie' | 'doughnut'
@@ -637,120 +656,775 @@ interface SlideSpec {
 
 interface Palette {
   bg: string
+  card: string
   soft: string
   ink: string
   accent: string
+  accent2: string
   muted: string
   line: string
   section: string
+  sectionInk: string
+  onAccent: string
+  dark: boolean
 }
 
-const PALETTES: Record<string, Palette> = {
+export const PPTX_THEME_IDS = [
+  'warm',
+  'navy',
+  'forest',
+  'minimal',
+  'midnight',
+  'violet',
+  'sunset',
+  'ocean'
+] as const
+
+export type PptxThemeId = (typeof PPTX_THEME_IDS)[number]
+
+const PALETTES: Record<PptxThemeId, Palette> = {
   warm: {
-    bg: 'FFFFFF',
-    soft: 'FAF7F2',
-    ink: '1F2A44',
-    accent: 'B85C38',
-    muted: '6B665E',
-    line: 'E2DCCF',
-    section: '1F2A44'
+    bg: 'FFFDF9',
+    card: 'FBF6EF',
+    soft: 'F3EADF',
+    ink: '241E18',
+    accent: 'C0562F',
+    accent2: '2F6B57',
+    muted: '71685D',
+    line: 'E7DCCB',
+    section: '241E18',
+    sectionInk: 'FFFDF9',
+    onAccent: 'FFFFFF',
+    dark: false
   },
   navy: {
-    bg: 'F7F9FC',
-    soft: 'EAF1F6',
-    ink: '14243D',
-    accent: '2F6B8F',
-    muted: '5E6B7A',
-    line: 'D6E0E8',
-    section: '14243D'
+    bg: 'F6F9FC',
+    card: 'FFFFFF',
+    soft: 'E7F0F7',
+    ink: '0F2137',
+    accent: '2563A8',
+    accent2: 'E07A3F',
+    muted: '5D6E80',
+    line: 'D6E1EB',
+    section: '0F2137',
+    sectionInk: 'FFFFFF',
+    onAccent: 'FFFFFF',
+    dark: false
   },
   forest: {
-    bg: 'F7FAF6',
-    soft: 'ECF3EB',
-    ink: '1F3A2C',
-    accent: '4F7A5A',
-    muted: '5F6E63',
-    line: 'D8E3D7',
-    section: '1F3A2C'
+    bg: 'F7FAF5',
+    card: 'FFFFFF',
+    soft: 'E7F1E4',
+    ink: '1B3326',
+    accent: '3F7A57',
+    accent2: 'C98B3A',
+    muted: '5D6D60',
+    line: 'D5E2D4',
+    section: '1B3326',
+    sectionInk: 'FFFFFF',
+    onAccent: 'FFFFFF',
+    dark: false
   },
   minimal: {
     bg: 'FFFFFF',
-    soft: 'F5F5F3',
-    ink: '222222',
-    accent: '777777',
-    muted: '6E6E6E',
-    line: 'E2E2E2',
-    section: '222222'
+    card: 'F7F7F5',
+    soft: 'F0F0ED',
+    ink: '181818',
+    accent: '181818',
+    accent2: 'C0562F',
+    muted: '6C6C6C',
+    line: 'E4E4E1',
+    section: '181818',
+    sectionInk: 'FFFFFF',
+    onAccent: 'FFFFFF',
+    dark: false
+  },
+  midnight: {
+    bg: '0B1020',
+    card: '131A30',
+    soft: '18213C',
+    ink: 'F4F7FB',
+    accent: '6EA8FE',
+    accent2: 'F4A261',
+    muted: '9BA8C2',
+    line: '25304D',
+    section: '050914',
+    sectionInk: 'FFFFFF',
+    onAccent: '07101F',
+    dark: true
+  },
+  violet: {
+    bg: 'FAF7FF',
+    card: 'FFFFFF',
+    soft: 'EEE7FF',
+    ink: '1F1738',
+    accent: '6D4AE6',
+    accent2: 'E85D75',
+    muted: '675F7D',
+    line: 'E0D8F5',
+    section: '1F1738',
+    sectionInk: 'FFFFFF',
+    onAccent: 'FFFFFF',
+    dark: false
+  },
+  sunset: {
+    bg: 'FFF9F3',
+    card: 'FFFFFF',
+    soft: 'FFEDDE',
+    ink: '2C1C14',
+    accent: 'E2583A',
+    accent2: '2E7D6B',
+    muted: '7A655A',
+    line: 'F0DBC9',
+    section: '2C1C14',
+    sectionInk: 'FFFFFF',
+    onAccent: 'FFFFFF',
+    dark: false
+  },
+  ocean: {
+    bg: 'F4FBFA',
+    card: 'FFFFFF',
+    soft: 'E1F4F0',
+    ink: '102F33',
+    accent: '0E8F8A',
+    accent2: 'F2994A',
+    muted: '587274',
+    line: 'CEE6E2',
+    section: '102F33',
+    sectionInk: 'FFFFFF',
+    onAccent: 'FFFFFF',
+    dark: false
   }
 }
 
-function addSlideFrame(
+export function pickPptxTheme(title: string): PptxThemeId {
+  let hash = 0
+  for (const char of title) hash = (hash * 31 + char.codePointAt(0)!) >>> 0
+  return PPTX_THEME_IDS[hash % PPTX_THEME_IDS.length]
+}
+
+const NO_LINE = (color: string): Record<string, unknown> => ({
+  color,
+  transparency: 100
+})
+
+function plainTitle(value: string, max = 90): string {
+  const text = plainText(value).replace(/\s+/g, ' ').trim()
+  return text.length > max ? text.slice(0, max - 1).trimEnd() + '…' : text
+}
+
+function addDecor(pptx: PptxGenJS, slide: any, palette: Palette, variant: number): void {
+  const fill = (color: string, transparency: number): Record<string, unknown> => ({
+    color,
+    transparency
+  })
+  const kind = variant % 3
+  if (kind === 0) {
+    slide.addShape(pptx.ShapeType.ellipse, {
+      x: 11.5,
+      y: -2.1,
+      w: 4.2,
+      h: 4.2,
+      fill: fill(palette.accent, palette.dark ? 88 : 92),
+      line: NO_LINE(palette.accent)
+    })
+    slide.addShape(pptx.ShapeType.ellipse, {
+      x: 12.3,
+      y: 4.6,
+      w: 2.4,
+      h: 2.4,
+      fill: fill(palette.accent2, palette.dark ? 88 : 92),
+      line: NO_LINE(palette.accent2)
+    })
+  } else if (kind === 1) {
+    for (let row = 0; row < 4; row++) {
+      for (let col = 0; col < 5; col++) {
+        slide.addShape(pptx.ShapeType.ellipse, {
+          x: 11.35 + col * 0.27,
+          y: 0.5 + row * 0.27,
+          w: 0.055,
+          h: 0.055,
+          fill: fill(palette.accent, palette.dark ? 45 : 55),
+          line: NO_LINE(palette.accent)
+        })
+      }
+    }
+  } else {
+    slide.addShape(pptx.ShapeType.rect, {
+      x: 12.78,
+      y: 0,
+      w: 0.24,
+      h: 2.5,
+      fill: fill(palette.accent, palette.dark ? 55 : 82),
+      line: NO_LINE(palette.accent)
+    })
+    slide.addShape(pptx.ShapeType.rect, {
+      x: 13.12,
+      y: 0,
+      w: 0.1,
+      h: 3.6,
+      fill: fill(palette.accent2, palette.dark ? 50 : 80),
+      line: NO_LINE(palette.accent2)
+    })
+  }
+}
+
+function addFooter(
   pptx: PptxGenJS,
   slide: any,
-  title: string,
-  pageNumber: number,
-  total: number,
-  textWidthInches: number,
   palette: Palette,
-  footer: string
+  page: number,
+  total: number,
+  label: string,
+  credit?: string
 ): void {
-  slide.background = { color: palette.bg }
-  slide.addShape(pptx.ShapeType.rect, {
-    x: 0,
-    y: 0,
-    w: 13.333,
-    h: 0.09,
-    fill: { color: palette.accent },
-    line: { color: palette.accent }
+  slide.addText(plainTitle(label, 52), {
+    x: 0.65,
+    y: 7.14,
+    w: 5.2,
+    h: 0.22,
+    fontSize: 8.5,
+    color: palette.muted,
+    fontFace: 'Segoe UI',
+    margin: 0
   })
+  if (credit) {
+    slide.addText(`Фото: ${plainTitle(credit, 64)}`, {
+      x: 5.9,
+      y: 7.14,
+      w: 5.7,
+      h: 0.22,
+      fontSize: 7.5,
+      color: palette.muted,
+      fontFace: 'Segoe UI',
+      align: 'right',
+      margin: 0
+    })
+  }
+  slide.addText(`${String(page).padStart(2, '0')} / ${String(total).padStart(2, '0')}`, {
+    x: 11.65,
+    y: 7.14,
+    w: 1.05,
+    h: 0.22,
+    fontSize: 8.5,
+    color: palette.muted,
+    fontFace: 'Segoe UI',
+    align: 'right',
+    margin: 0
+  })
+  void pptx
+}
+
+function addContentHeader(
+  pptx: PptxGenJS,
+  slide: any,
+  palette: Palette,
+  title: string,
+  kicker: string | undefined,
+  width: number
+): number {
+  let titleY = 0.46
+  if (kicker) {
+    slide.addText(kicker.toUpperCase().slice(0, 48), {
+      x: 0.67,
+      y: 0.36,
+      w: width,
+      h: 0.28,
+      fontSize: 10,
+      bold: true,
+      color: palette.accent,
+      fontFace: 'Segoe UI',
+      charSpacing: 1.4,
+      margin: 0
+    })
+    titleY = 0.66
+  }
+  const size = title.length > 60 ? 23 : title.length > 42 ? 26 : 29
   slide.addText(title, {
-    x: 0.55,
-    y: 0.38,
-    w: textWidthInches,
-    h: 0.9,
-    fontSize: 26,
+    x: 0.65,
+    y: titleY,
+    w: width,
+    h: 0.82,
+    fontSize: size,
     bold: true,
     color: palette.ink,
-    fontFace: 'Segoe UI Semibold',
+    fontFace: 'Segoe UI',
     valign: 'middle',
     margin: 0
   })
-  slide.addShape(pptx.ShapeType.line, {
-    x: 0.6,
-    y: 1.32,
-    w: textWidthInches,
-    h: 0,
-    line: { color: palette.line, width: 1 }
+  slide.addShape(pptx.ShapeType.rect, {
+    x: 0.67,
+    y: titleY + 0.86,
+    w: 0.78,
+    h: 0.055,
+    fill: { color: palette.accent, transparency: 0 },
+    line: NO_LINE(palette.accent)
   })
-  slide.addText(`${pageNumber} / ${total}`, {
-    x: 12.2,
-    y: 7.05,
-    w: 0.9,
-    h: 0.3,
-    fontSize: 10,
-    color: palette.muted,
-    align: 'right',
-    fontFace: 'Segoe UI'
+  return titleY + 1.12
+}
+
+function addImage(
+  pptx: PptxGenJS,
+  slide: any,
+  palette: Palette,
+  pathValue: string,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  cover = true
+): void {
+  slide.addShape(pptx.ShapeType.rect, {
+    x: x + 0.14,
+    y: y + 0.14,
+    w,
+    h,
+    fill: { color: palette.accent, transparency: palette.dark ? 60 : 76 },
+    line: NO_LINE(palette.accent)
   })
-  slide.addText(footer, {
-    x: 0.6,
-    y: 7.05,
-    w: 2.2,
-    h: 0.3,
-    fontSize: 9,
-    color: palette.muted,
-    fontFace: 'Segoe UI'
+  try {
+    slide.addImage({
+      path: pathValue,
+      x,
+      y,
+      w,
+      h,
+      sizing: { type: cover ? 'cover' : 'contain', w, h }
+    })
+  } catch {
+    slide.addShape(pptx.ShapeType.rect, {
+      x,
+      y,
+      w,
+      h,
+      fill: { color: palette.soft, transparency: 0 },
+      line: { color: palette.line, width: 1 }
+    })
+  }
+}
+
+function splitCardText(text: string): { title: string; body: string } {
+  const match = /^([^:]{1,64}):\s+(.+)$/.exec(text)
+  if (match) return { title: match[1].trim(), body: match[2].trim() }
+  return { title: text, body: '' }
+}
+
+function addNumberedRows(
+  pptx: PptxGenJS,
+  slide: any,
+  palette: Palette,
+  bullets: string[],
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  options: { fontSize?: number; minFont?: number; background?: boolean; marker?: boolean } = {}
+): void {
+  if (!bullets.length) return
+  let fontSize = options.fontSize ?? 17
+  const minFont = options.minFont ?? 11.5
+  const gap = 0.11
+
+  const measure = (size: number): { heights: number[]; total: number; cols: number } => {
+    const cols = bullets.length > 7 && w > 7 ? 2 : 1
+    const rowCount = Math.ceil(bullets.length / cols)
+    const colW = (w - (cols - 1) * 0.3) / cols
+    const charsPerLine = Math.max(16, Math.floor((colW - 0.95) * (size <= 13 ? 15 : size <= 15 ? 12.5 : 10.5)))
+    const heights: number[] = []
+    for (const bullet of bullets) {
+      const lines = Math.max(1, Math.ceil(bullet.length / charsPerLine))
+      heights.push(Math.max(0.42, lines * (size / 72) * 1.42 + 0.18))
+    }
+    const perCol: number[] = []
+    for (let c = 0; c < cols; c++) {
+      const slice = heights.slice(c * rowCount, (c + 1) * rowCount)
+      perCol.push(slice.reduce((sum, value) => sum + value, 0) + Math.max(0, slice.length - 1) * gap)
+    }
+    return { heights, total: Math.max(...perCol), cols }
+  }
+
+  let metrics = measure(fontSize)
+  while (metrics.total > h && fontSize > minFont) {
+    fontSize -= 1
+    metrics = measure(fontSize)
+  }
+  const cols = metrics.cols
+  const rowCount = Math.ceil(bullets.length / cols)
+  const colW = (w - (cols - 1) * 0.3) / cols
+  const scale = metrics.total > h ? h / metrics.total : 1
+
+  for (let column = 0; column < cols; column++) {
+    let cursorY = y
+    for (let row = 0; row < rowCount; row++) {
+      const index = column * rowCount + row
+      const bullet = bullets[index]
+      if (!bullet) continue
+      const rowH = metrics.heights[index] * scale
+      const xPos = x + column * (colW + 0.3)
+      if (options.background !== false) {
+        slide.addShape(pptx.ShapeType.roundRect, {
+          x: xPos,
+          y: cursorY,
+          w: colW,
+          h: rowH,
+          rectRadius: 0.08,
+          fill: { color: palette.card, transparency: 0 },
+          line: { color: palette.line, width: 0.75 }
+        })
+      }
+      if (options.marker !== false) {
+        slide.addShape(pptx.ShapeType.roundRect, {
+          x: xPos + 0.12,
+          y: cursorY + rowH / 2 - 0.17,
+          w: 0.34,
+          h: 0.34,
+          rectRadius: 0.08,
+          fill: { color: palette.accent, transparency: 0 },
+          line: NO_LINE(palette.accent)
+        })
+        slide.addText(String(index + 1), {
+          x: xPos + 0.12,
+          y: cursorY + rowH / 2 - 0.135,
+          w: 0.34,
+          h: 0.28,
+          fontSize: Math.min(11, fontSize - 3),
+          bold: true,
+          color: palette.onAccent,
+          fontFace: 'Segoe UI',
+          align: 'center',
+          valign: 'middle',
+          margin: 0
+        })
+      }
+      slide.addText(bullet, {
+        x: xPos + 0.58,
+        y: cursorY + 0.03,
+        w: colW - 0.72,
+        h: rowH - 0.06,
+        fontSize,
+        color: palette.ink,
+        fontFace: 'Segoe UI',
+        valign: 'middle',
+        margin: 0,
+        breakLine: false
+      })
+      cursorY += rowH + gap
+    }
+  }
+}
+
+function addCardsGrid(
+  pptx: PptxGenJS,
+  slide: any,
+  palette: Palette,
+  bullets: string[],
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  leadText?: string
+): void {
+  if (!bullets.length) return
+  const count = bullets.length
+  const cols = count === 1 ? 1 : count === 2 || count === 4 ? 2 : count === 3 ? 3 : count === 6 ? 3 : 3
+  const rows = Math.ceil(count / cols)
+  const gap = 0.22
+  const cardW = (w - gap * (cols - 1)) / cols
+  const cardH = (h - gap * (rows - 1)) / rows
+  const compact = cardH < 1.6 || count > 4
+  const titleSize = compact ? 14.5 : cardH > 2.2 ? 19 : 17
+  const bodySize = compact ? 11 : cardH > 2.2 ? 13 : 12
+
+  bullets.slice(0, 9).forEach((bullet, index) => {
+    const col = index % cols
+    const row = Math.floor(index / cols)
+    const cx = x + col * (cardW + gap)
+    const cy = y + row * (cardH + gap)
+    const parsed = splitCardText(bullet)
+    slide.addShape(pptx.ShapeType.roundRect, {
+      x: cx,
+      y: cy,
+      w: cardW,
+      h: cardH,
+      rectRadius: 0.1,
+      fill: { color: palette.card, transparency: 0 },
+      line: { color: palette.line, width: 0.9 }
+    })
+    slide.addShape(pptx.ShapeType.roundRect, {
+      x: cx + 0.22,
+      y: cy + 0.22,
+      w: 0.5,
+      h: 0.08,
+      rectRadius: 0.04,
+      fill: { color: index % 2 === 0 ? palette.accent : palette.accent2, transparency: 0 },
+      line: NO_LINE(palette.accent)
+    })
+    slide.addText(String(index + 1).padStart(2, '0'), {
+      x: cx + cardW - 0.8,
+      y: cy + 0.18,
+      w: 0.58,
+      h: 0.3,
+      fontSize: 11,
+      bold: true,
+      color: palette.muted,
+      align: 'right',
+      fontFace: 'Segoe UI',
+      margin: 0
+    })
+    const titleH = Math.min(cardH * 0.45, compact ? 0.6 : 0.85)
+    slide.addText(parsed.title, {
+      x: cx + 0.24,
+      y: cy + 0.44,
+      w: cardW - 0.48,
+      h: titleH,
+      fontSize: titleSize,
+      bold: true,
+      color: palette.ink,
+      fontFace: 'Segoe UI',
+      valign: 'top',
+      margin: 0
+    })
+    if (parsed.body) {
+      slide.addText(parsed.body, {
+        x: cx + 0.24,
+        y: cy + 0.44 + titleH + 0.04,
+        w: cardW - 0.48,
+        h: Math.max(0.3, cardH - titleH - 0.66),
+        fontSize: bodySize,
+        color: palette.muted,
+        fontFace: 'Segoe UI',
+        valign: 'top',
+        margin: 0
+      })
+    }
   })
+  if (leadText) {
+    slide.addText(leadText, {
+      x,
+      y: y + h + 0.08,
+      w,
+      h: 0.3,
+      fontSize: 11,
+      color: palette.muted,
+      fontFace: 'Segoe UI',
+      margin: 0
+    })
+  }
+}
+
+function addStatsGrid(
+  pptx: PptxGenJS,
+  slide: any,
+  palette: Palette,
+  stats: SlideStat[],
+  x: number,
+  y: number,
+  w: number,
+  h: number
+): void {
+  const items = stats.slice(0, 6)
+  if (!items.length) return
+  const cols = items.length <= 2 ? items.length : items.length === 3 ? 3 : items.length === 4 ? 2 : 3
+  const rows = Math.ceil(items.length / cols)
+  const gap = 0.24
+  const cardW = (w - gap * (cols - 1)) / cols
+  const cardH = (h - gap * (rows - 1)) / rows
+  items.forEach((item, index) => {
+    const col = index % cols
+    const row = Math.floor(index / cols)
+    const cx = x + col * (cardW + gap)
+    const cy = y + row * (cardH + gap)
+    slide.addShape(pptx.ShapeType.roundRect, {
+      x: cx,
+      y: cy,
+      w: cardW,
+      h: cardH,
+      rectRadius: 0.1,
+      fill: { color: palette.soft, transparency: 0 },
+      line: { color: palette.line, width: 0.8 }
+    })
+    slide.addShape(pptx.ShapeType.rect, {
+      x: cx + 0.24,
+      y: cy + 0.24,
+      w: 0.58,
+      h: 0.08,
+      fill: { color: index % 2 === 0 ? palette.accent : palette.accent2, transparency: 0 },
+      line: NO_LINE(palette.accent)
+    })
+    const value = plainTitle(item.value ?? '', 18)
+    const valueSize = value.length > 10 ? 30 : value.length > 6 ? 38 : 46
+    slide.addText(value, {
+      x: cx + 0.24,
+      y: cy + 0.46,
+      w: cardW - 0.48,
+      h: Math.min(1.15, cardH * 0.46),
+      fontSize: valueSize,
+      bold: true,
+      color: palette.ink,
+      fontFace: 'Segoe UI',
+      valign: 'middle',
+      margin: 0
+    })
+    slide.addText(plainTitle(item.label ?? '', 80), {
+      x: cx + 0.24,
+      y: cy + 0.46 + Math.min(1.15, cardH * 0.46),
+      w: cardW - 0.48,
+      h: 0.5,
+      fontSize: 13.5,
+      bold: true,
+      color: palette.ink,
+      fontFace: 'Segoe UI',
+      valign: 'top',
+      margin: 0
+    })
+    if (item.detail) {
+      slide.addText(plainTitle(item.detail, 180), {
+        x: cx + 0.24,
+        y: cy + 0.46 + Math.min(1.15, cardH * 0.46) + 0.46,
+        w: cardW - 0.48,
+        h: Math.max(0.25, cardH - 1.9),
+        fontSize: 11,
+        color: palette.muted,
+        fontFace: 'Segoe UI',
+        valign: 'top',
+        margin: 0
+      })
+    }
+  })
+}
+
+function addTable(
+  pptx: PptxGenJS,
+  slide: any,
+  palette: Palette,
+  table: { headers?: string[]; rows?: string[][] },
+  x: number,
+  y: number,
+  w: number,
+  h: number
+): void {
+  const rows = [
+    (table.headers ?? []).map((cell) => plainTitle(String(cell), 120)),
+    ...(table.rows ?? []).map((row) => row.map((cell) => plainTitle(String(cell), 160)))
+  ].filter((row) => row.length)
+  if (!rows.length) return
+  const colCount = Math.max(...rows.map((row) => row.length))
+  const hasHeader = (table.headers ?? []).length > 0
+  const fontSize = rows.length > 9 ? 9 : rows.length > 6 ? 10.5 : rows.length > 4 ? 11.5 : 13
+  const rowH = Math.min(0.62, Math.max(0.32, (h - 0.1) / rows.length))
+  const tableRows = rows.map((row, rowIndex) => {
+    const cells = Array.from({ length: colCount }, (_, colIndex) => String(row[colIndex] ?? ''))
+    const header = hasHeader && rowIndex === 0
+    return cells.map((cell) => ({
+      text: cell,
+      options: {
+        bold: header,
+        color: header ? palette.onAccent : palette.ink,
+        fill: {
+          color: header ? palette.accent : rowIndex % 2 === 0 ? palette.card : palette.soft
+        },
+        fontSize,
+        fontFace: 'Segoe UI',
+        valign: 'middle',
+        margin: 5
+      }
+    }))
+  })
+  try {
+    slide.addTable(tableRows, {
+      x,
+      y,
+      w,
+      rowH,
+      autoPage: false,
+      border: { type: 'solid', pt: 0.5, color: palette.line },
+      valign: 'middle',
+      fontFace: 'Segoe UI'
+    })
+  } catch {
+    slide.addTable(tableRows, { x, y, w, autoPage: false })
+  }
+}
+
+function addChart(
+  pptx: PptxGenJS,
+  slide: any,
+  palette: Palette,
+  chart: NonNullable<SlideSpec['chart']>,
+  x: number,
+  y: number,
+  w: number,
+  h: number
+): void {
+  if (!chart.series?.length) return
+  const chartType = (
+    {
+      bar: 'bar',
+      line: 'line',
+      pie: 'pie',
+      doughnut: 'doughnut'
+    } as const
+  )[chart.type ?? 'bar']
+  const data = chart.series.map((series) => ({
+    name: plainTitle(series.name, 60),
+    labels: (chart.categories ?? []).map((label) => plainTitle(String(label), 40)),
+    values: series.values ?? []
+  }))
+  const colors = [palette.accent, palette.accent2, 'C9A227', '7A9E7E', '8E6C88', '4F8FB5']
+  const styled = {
+    x,
+    y,
+    w,
+    h,
+    showLegend: data.length > 1 || chart.type === 'pie' || chart.type === 'doughnut',
+    legendPos: 'b',
+    legendColor: palette.muted,
+    legendFontSize: 11,
+    catAxisLabelColor: palette.muted,
+    catAxisLabelFontSize: 11,
+    valAxisLabelColor: palette.muted,
+    valAxisLabelFontSize: 10,
+    catAxisLineColor: palette.line,
+    valAxisLineColor: palette.line,
+    chartColors: colors,
+    showValue: chart.type === 'bar' || chart.type === 'line',
+    dataLabelColor: palette.ink,
+    dataLabelFontSize: 9.5,
+    barGapWidthPct: 55,
+    lineSize: 2.5,
+    holeSize: 62,
+    border: { pt: 0, color: palette.bg }
+  }
+  try {
+    slide.addChart(chartType as any, data, styled as any)
+  } catch {
+    try {
+      slide.addChart(chartType as any, data, {
+        x,
+        y,
+        w,
+        h,
+        showLegend: data.length > 1,
+        legendPos: 'b',
+        chartColors: colors
+      } as any)
+    } catch {
+      // ignore unsupported chart
+    }
+  }
 }
 
 export async function buildPptx(
   title: string,
   subtitle: string,
   slides: SlideSpec[],
-  theme = 'warm',
+  theme: string = 'warm',
   locale: 'ru' | 'en' = 'ru'
 ): Promise<Buffer> {
-  const palette = PALETTES[theme] ?? PALETTES.warm
+  const themeId = (PPTX_THEME_IDS as readonly string[]).includes(theme)
+    ? (theme as PptxThemeId)
+    : pickPptxTheme(title)
+  const palette = PALETTES[themeId]
   const pptx = new PptxGenJS()
   pptx.layout = 'LAYOUT_16x9'
   pptx.author = translate(locale, 'Помощник')
@@ -758,112 +1432,271 @@ export async function buildPptx(
   pptx.title = title
   pptx.subject = subtitle
   pptx.theme = {
-    headFontFace: 'Segoe UI Semibold',
+    headFontFace: 'Segoe UI',
     bodyFontFace: 'Segoe UI'
   }
 
+  // ---- Title slide ----
   const titleSlide = pptx.addSlide()
-  titleSlide.background = { color: palette.soft }
+  titleSlide.background = { color: palette.bg }
+  titleSlide.addShape(pptx.ShapeType.ellipse, {
+    x: 8.2,
+    y: -1.9,
+    w: 6.8,
+    h: 6.8,
+    fill: { color: palette.accent, transparency: palette.dark ? 84 : 88 },
+    line: NO_LINE(palette.accent)
+  })
+  titleSlide.addShape(pptx.ShapeType.ellipse, {
+    x: 10.3,
+    y: 3.5,
+    w: 4.1,
+    h: 4.1,
+    fill: { color: palette.accent2, transparency: palette.dark ? 82 : 86 },
+    line: NO_LINE(palette.accent2)
+  })
+  titleSlide.addShape(pptx.ShapeType.ellipse, {
+    x: 9.0,
+    y: 1.0,
+    w: 4.6,
+    h: 4.6,
+    fill: { color: palette.bg, transparency: 100 },
+    line: { color: palette.accent, width: 1.5, transparency: palette.dark ? 35 : 45 }
+  })
   titleSlide.addShape(pptx.ShapeType.rect, {
     x: 0,
     y: 0,
-    w: 0.18,
+    w: 0.16,
     h: 7.5,
-    fill: { color: palette.accent },
-    line: { color: palette.accent }
+    fill: { color: palette.accent, transparency: 0 },
+    line: NO_LINE(palette.accent)
   })
-  titleSlide.addText(title || translate(locale, 'Презентация'), {
+  titleSlide.addText(locale === 'en' ? 'PRESENTATION' : 'ПРЕЗЕНТАЦИЯ', {
+    x: 0.95,
+    y: 0.85,
+    w: 6.5,
+    h: 0.32,
+    fontSize: 11,
+    bold: true,
+    color: palette.accent,
+    fontFace: 'Segoe UI',
+    charSpacing: 2,
+    margin: 0
+  })
+  const titleText = plainTitle(title || translate(locale, 'Презентация'), 120)
+  titleSlide.addText(titleText, {
     x: 0.9,
-    y: 2.1,
-    w: 11.5,
-    h: 1.8,
-    fontSize: 42,
+    y: 1.55,
+    w: 7.9,
+    h: 2.6,
+    fontSize: titleText.length > 70 ? 36 : titleText.length > 40 ? 42 : 48,
     bold: true,
     color: palette.ink,
-    fontFace: 'Segoe UI Semibold',
-    valign: 'bottom'
+    fontFace: 'Segoe UI',
+    valign: 'bottom',
+    margin: 0
   })
   if (subtitle) {
-    titleSlide.addText(subtitle, {
+    titleSlide.addShape(pptx.ShapeType.rect, {
       x: 0.95,
-      y: 4.0,
-      w: 10.5,
-      h: 0.9,
-      fontSize: 20,
+      y: 4.42,
+      w: 1.4,
+      h: 0.06,
+      fill: { color: palette.accent2, transparency: 0 },
+      line: NO_LINE(palette.accent2)
+    })
+    titleSlide.addText(plainTitle(subtitle, 180), {
+      x: 0.95,
+      y: 4.66,
+      w: 7.2,
+      h: 1.0,
+      fontSize: subtitle.length > 100 ? 16 : 20,
       color: palette.muted,
-      fontFace: 'Segoe UI'
+      fontFace: 'Segoe UI',
+      valign: 'top',
+      margin: 0
     })
   }
-  titleSlide.addShape(pptx.ShapeType.line, {
+  titleSlide.addText('Assistant', {
     x: 0.95,
-    y: 3.95,
-    w: 2.2,
-    h: 0,
-    line: { color: palette.accent, width: 2 }
-  })
-  titleSlide.addText(locale === 'en' ? 'Created with Assistant' : 'Создано в Assistant', {
-    x: 0.95,
-    y: 6.6,
-    w: 5,
-    h: 0.4,
+    y: 6.62,
+    w: 4,
+    h: 0.32,
     fontSize: 10,
     color: palette.muted,
-    fontFace: 'Segoe UI'
+    fontFace: 'Segoe UI',
+    charSpacing: 0.6,
+    margin: 0
   })
 
   const total = slides.length + 1
+  const visibleSlides = slides.slice(0, 60)
+  let sectionNumber = 0
 
-  slides.slice(0, 60).forEach((spec, index) => {
-    const slideTitle = String(
-      spec.title ?? translate(locale, 'Слайд {number}', { number: index + 2 })
-    )
-    const bullets = (spec.bullets ?? []).map((b) => plainText(String(b))).filter(Boolean)
+  visibleSlides.forEach((rawSpec, index) => {
+    const spec: SlideSpec = {
+      ...rawSpec,
+      title: rawSpec.title ? plainTitle(rawSpec.title, 110) : undefined,
+      kicker: rawSpec.kicker ? plainTitle(rawSpec.kicker, 60) : undefined,
+      subtitle: rawSpec.subtitle ? plainTitle(rawSpec.subtitle, 180) : undefined,
+      bullets: (rawSpec.bullets ?? []).map((b) => plainTitle(String(b), 420)).filter(Boolean),
+      text: rawSpec.text ? plainTitle(String(rawSpec.text), 800) : undefined,
+      notes: rawSpec.notes ? String(rawSpec.notes) : undefined,
+      stats: (rawSpec.stats ?? []).map((item) => ({
+        value: plainTitle(String(item.value ?? ''), 24),
+        label: plainTitle(String(item.label ?? ''), 80),
+        detail: item.detail ? plainTitle(String(item.detail), 160) : undefined
+      }))
+    }
+    const slideTitle =
+      spec.title || translate(locale, 'Слайд {number}', { number: index + 2 })
+    const bullets = spec.bullets ?? []
     const hasImage = Boolean(spec.imagePath && fs.existsSync(spec.imagePath))
+    const hasTable = Boolean(spec.table && (spec.table.rows?.length || spec.table.headers?.length))
+    const hasChart = Boolean(spec.chart && spec.chart.series?.length)
+    const hasStats = Boolean(spec.stats && spec.stats.length)
     const isSection =
       spec.layout === 'section' ||
       (!bullets.length &&
         !spec.text &&
         !hasImage &&
-        !spec.table &&
-        !spec.chart &&
+        !hasTable &&
+        !hasChart &&
+        !hasStats &&
         spec.layout !== 'quote')
 
     const slide = pptx.addSlide()
 
+    // ---- Section slide ----
     if (isSection) {
+      sectionNumber += 1
       slide.background = { color: palette.section }
-      slide.addShape(pptx.ShapeType.rect, {
-        x: 0,
-        y: 3.35,
-        w: 2.4,
-        h: 0.08,
-        fill: { color: palette.accent },
-        line: { color: palette.accent }
+      slide.addShape(pptx.ShapeType.ellipse, {
+        x: 9.0,
+        y: -2.2,
+        w: 6.4,
+        h: 6.4,
+        fill: { color: palette.accent, transparency: 82 },
+        line: NO_LINE(palette.accent)
+      })
+      slide.addShape(pptx.ShapeType.ellipse, {
+        x: 10.6,
+        y: 3.4,
+        w: 3.2,
+        h: 3.2,
+        fill: { color: palette.accent2, transparency: 82 },
+        line: NO_LINE(palette.accent2)
+      })
+      slide.addText(String(sectionNumber).padStart(2, '0'), {
+        x: 0.82,
+        y: 1.15,
+        w: 4,
+        h: 1.15,
+        fontSize: 64,
+        bold: true,
+        color: palette.accent,
+        fontFace: 'Segoe UI',
+        margin: 0
       })
       slide.addText(slideTitle, {
-        x: 0.9,
-        y: 2.1,
-        w: 11.4,
-        h: 1.3,
-        fontSize: 36,
+        x: 0.86,
+        y: 2.45,
+        w: 10.6,
+        h: 1.65,
+        fontSize: slideTitle.length > 50 ? 30 : 38,
         bold: true,
-        color: 'FFFFFF',
-        fontFace: 'Segoe UI Semibold'
+        color: palette.sectionInk,
+        fontFace: 'Segoe UI',
+        valign: 'bottom',
+        margin: 0
       })
-      slide.addText(`${index + 2} / ${total}`, {
-        x: 11.8,
-        y: 6.9,
-        w: 1,
-        h: 0.3,
-        fontSize: 10,
-        color: 'B8C0CE',
+      slide.addShape(pptx.ShapeType.rect, {
+        x: 0.9,
+        y: 4.28,
+        w: 1.35,
+        h: 0.06,
+        fill: { color: palette.accent, transparency: 0 },
+        line: NO_LINE(palette.accent)
+      })
+      if (spec.subtitle || spec.text) {
+        slide.addText(spec.subtitle ?? spec.text ?? '', {
+          x: 0.9,
+          y: 4.52,
+          w: 9.6,
+          h: 1.0,
+          fontSize: 17,
+          color: 'C3CBD9',
+          fontFace: 'Segoe UI',
+          valign: 'top',
+          margin: 0
+        })
+      }
+      slide.addText(`${String(index + 2).padStart(2, '0')} / ${String(total).padStart(2, '0')}`, {
+        x: 11.65,
+        y: 7.14,
+        w: 1.05,
+        h: 0.22,
+        fontSize: 8.5,
+        color: 'C3CBD9',
         align: 'right',
-        fontFace: 'Segoe UI'
+        fontFace: 'Segoe UI',
+        margin: 0
       })
       if (spec.notes) slide.addNotes(spec.notes)
       return
     }
 
+    // ---- Quote slide ----
+    if (spec.layout === 'quote') {
+      slide.background = { color: palette.soft }
+      addDecor(pptx, slide, palette, index + 2)
+      slide.addText('“', {
+        x: 0.72,
+        y: 0.45,
+        w: 1.4,
+        h: 1.35,
+        fontSize: 96,
+        color: palette.accent,
+        fontFace: 'Georgia',
+        margin: 0
+      })
+      const quoteText = spec.text ?? bullets.join(' ')
+      slide.addText(quoteText, {
+        x: 1.25,
+        y: 1.85,
+        w: 10.8,
+        h: 3.45,
+        fontSize: quoteText.length > 220 ? 22 : quoteText.length > 120 ? 26 : 30,
+        italic: true,
+        color: palette.ink,
+        fontFace: 'Segoe UI',
+        valign: 'middle',
+        margin: 0
+      })
+      slide.addShape(pptx.ShapeType.rect, {
+        x: 1.25,
+        y: 5.48,
+        w: 0.9,
+        h: 0.055,
+        fill: { color: palette.accent, transparency: 0 },
+        line: NO_LINE(palette.accent)
+      })
+      slide.addText(spec.subtitle ?? slideTitle, {
+        x: 1.25,
+        y: 5.68,
+        w: 10.6,
+        h: 0.55,
+        fontSize: 14,
+        color: palette.muted,
+        fontFace: 'Segoe UI',
+        margin: 0
+      })
+      addFooter(pptx, slide, palette, index + 2, total, title)
+      if (spec.notes) slide.addNotes(spec.notes)
+      return
+    }
+
+    // ---- Full-image slide ----
     if (spec.layout === 'full-image' && hasImage) {
       slide.background = { color: palette.ink }
       try {
@@ -880,202 +1713,300 @@ export async function buildPptx(
       }
       slide.addShape(pptx.ShapeType.rect, {
         x: 0,
-        y: 5.3,
+        y: 0,
         w: 13.333,
-        h: 2.2,
-        fill: { color: '000000', transparency: 35 },
-        line: { color: '000000', transparency: 35 }
+        h: 7.5,
+        fill: { color: '000000', transparency: 68 },
+        line: NO_LINE('000000')
       })
+      slide.addShape(pptx.ShapeType.rect, {
+        x: 0,
+        y: 4.6,
+        w: 13.333,
+        h: 2.9,
+        fill: { color: '000000', transparency: 35 },
+        line: NO_LINE('000000')
+      })
+      if (spec.kicker) {
+        slide.addText(spec.kicker.toUpperCase().slice(0, 60), {
+          x: 0.75,
+          y: 4.72,
+          w: 11.8,
+          h: 0.3,
+          fontSize: 10.5,
+          bold: true,
+          color: 'FFFFFF',
+          charSpacing: 1.5,
+          fontFace: 'Segoe UI',
+          margin: 0
+        })
+      }
       slide.addText(slideTitle, {
         x: 0.75,
-        y: 5.55,
+        y: 5.02,
         w: 11.8,
-        h: 1.2,
-        fontSize: 32,
+        h: 1.15,
+        fontSize: slideTitle.length > 55 ? 28 : 34,
         bold: true,
         color: 'FFFFFF',
-        fontFace: 'Segoe UI Semibold',
-        valign: 'middle'
+        fontFace: 'Segoe UI',
+        valign: 'middle',
+        margin: 0
       })
-      if (spec.notes) slide.addNotes(String(spec.notes))
+      if (spec.subtitle || spec.text) {
+        slide.addText(spec.subtitle ?? spec.text ?? '', {
+          x: 0.75,
+          y: 6.15,
+          w: 11.6,
+          h: 0.52,
+          fontSize: 14,
+          color: 'E5E7EB',
+          fontFace: 'Segoe UI',
+          margin: 0
+        })
+      }
+      slide.addText(`${String(index + 2).padStart(2, '0')} / ${String(total).padStart(2, '0')}`, {
+        x: 11.65,
+        y: 7.14,
+        w: 1.05,
+        h: 0.22,
+        fontSize: 8.5,
+        color: 'E5E7EB',
+        align: 'right',
+        fontFace: 'Segoe UI',
+        margin: 0
+      })
+      if (spec.imageCredit) {
+        slide.addText(`Фото: ${plainTitle(spec.imageCredit, 64)}`, {
+          x: 0.75,
+          y: 7.12,
+          w: 7.5,
+          h: 0.22,
+          fontSize: 7.5,
+          color: 'D1D5DB',
+          fontFace: 'Segoe UI',
+          margin: 0
+        })
+      }
+      if (spec.notes) slide.addNotes(spec.notes)
       return
     }
 
-    if (spec.layout === 'quote') {
-      slide.background = { color: palette.soft }
-      slide.addText('“', {
-        x: 0.8,
-        y: 0.5,
-        w: 1,
-        h: 1,
-        fontSize: 80,
-        color: palette.accent,
-        fontFace: 'Georgia'
-      })
-      slide.addText(String(spec.text ?? bullets.join('\n')), {
-        x: 1.2,
-        y: 2.0,
-        w: 10.9,
-        h: 3.2,
-        fontSize: 30,
-        italic: true,
-        color: palette.ink,
-        fontFace: 'Segoe UI',
-        valign: 'middle'
-      })
-      if (slideTitle) {
-        slide.addText(slideTitle, {
-          x: 1.2,
-          y: 5.5,
-          w: 10.9,
-          h: 0.6,
-          fontSize: 14,
-          color: palette.muted,
-          fontFace: 'Segoe UI'
-        })
-      }
-      if (spec.notes) slide.addNotes(String(spec.notes))
-      return
-    }
+    // ---- Regular content slide ----
+    slide.background = { color: palette.bg }
+    addDecor(pptx, slide, palette, index + 2)
 
     const imageLeft = hasImage && spec.layout === 'image-left'
-    const textWidth = hasImage ? 6.2 : 11.9
-    addSlideFrame(
+    const useSideImage = hasImage && (spec.layout === 'image-left' || spec.layout === 'image-right')
+    const hasBottom = hasTable || hasChart
+    const headerWidth = useSideImage ? 6.0 : hasBottom && bullets.length ? 11.8 : hasStats ? 11.8 : 11.8
+    const contentTop = addContentHeader(
       pptx,
       slide,
-      slideTitle,
-      index + 2,
-      total,
-      textWidth,
       palette,
-      translate(locale, 'Помощник')
+      slideTitle,
+      spec.kicker,
+      headerWidth
     )
+    addFooter(pptx, slide, palette, index + 2, total, title, spec.imageCredit)
 
-    let y = 1.6
-    let contentHeight = 4.9
+    const contentBottom = 6.95
+    const availableH = contentBottom - contentTop
+    const gap = 0.28
 
-    if (hasImage) {
-      try {
-        slide.addImage({
-          path: spec.imagePath!,
-          x: imageLeft ? 0.55 : 6.95,
-          y: 1.6,
-          w: 5.8,
-          h: 4.9,
-          sizing: { type: 'contain', w: 5.8, h: 4.9 }
+    // Side image layout
+    if (useSideImage) {
+      const imageW = 5.55
+      const imageH = Math.min(4.75, availableH + 0.08)
+      const imageX = imageLeft ? 0.62 : 13.333 - 0.62 - imageW
+      addImage(pptx, slide, palette, spec.imagePath!, imageX, contentTop + 0.05, imageW, imageH, true)
+      const textX = imageLeft ? 6.62 : 0.68
+      const textW = 5.85
+      if (bullets.length) {
+        addNumberedRows(pptx, slide, palette, bullets, textX, contentTop + 0.1, textW, availableH - 0.1, {
+          fontSize: bullets.length <= 3 ? 17 : 15,
+          minFont: 11,
+          background: false,
+          marker: true
         })
-        y = 1.6
-      } catch {
-        // ignore
-      }
-    }
-
-    const textX = imageLeft ? 6.9 : 0.75
-
-    if (bullets.length) {
-      const fontSize = bullets.length <= 4 ? 20 : bullets.length <= 7 ? 18 : 16
-      slide.addText(
-        bullets.map((text) => ({
-          text,
-          options: {
-            bullet: { indent: 18 },
-            breakLine: true,
-            fontSize,
-            color: palette.ink,
-            fontFace: 'Segoe UI',
-            paraSpaceAfter: 10
-          }
-        })),
-        {
+      } else if (spec.text) {
+        slide.addText(spec.text, {
           x: textX,
-          y,
-          w: textWidth,
-          h: spec.table || spec.chart ? 1.9 : contentHeight,
+          y: contentTop + 0.15,
+          w: textW,
+          h: availableH - 0.2,
+          fontSize: 16,
+          color: palette.muted,
+          fontFace: 'Segoe UI',
           valign: 'top',
+          lineSpacingMultiple: 1.25,
           margin: 0
-        }
-      )
-      y += spec.table || spec.chart ? 1.9 : 0.2
+        })
+      }
+      if (spec.notes) slide.addNotes(spec.notes)
+      return
     }
 
-    if (spec.text && !bullets.length && !spec.table && !spec.chart) {
-      slide.addText(String(spec.text), {
-        x: textX,
-        y: 1.7,
-        w: textWidth,
-        h: 4.7,
-        fontSize: 15,
-        color: palette.muted,
+    // Table / chart layout
+    if (hasBottom) {
+      if (bullets.length) {
+        const leftW = 4.35
+        addNumberedRows(pptx, slide, palette, bullets, 0.65, contentTop + 0.05, leftW, availableH - 0.05, {
+          fontSize: 14,
+          minFont: 10.5,
+          background: false,
+          marker: true
+        })
+        const rightX = 5.3
+        const rightW = 13.333 - rightX - 0.65
+        if (hasTable && spec.table) {
+          addTable(pptx, slide, palette, spec.table, rightX, contentTop + 0.1, rightW, availableH - 0.2)
+        }
+        if (hasChart && spec.chart) {
+          addChart(pptx, slide, palette, spec.chart, rightX, contentTop + 0.05, rightW, availableH - 0.1)
+        }
+      } else {
+        const fullW = 12.0
+        if (hasTable && spec.table) {
+          addTable(pptx, slide, palette, spec.table, 0.67, contentTop + 0.15, fullW, availableH - 0.25)
+        }
+        if (hasChart && spec.chart) {
+          addChart(pptx, slide, palette, spec.chart, 0.67, contentTop + 0.05, fullW, availableH - 0.1)
+        }
+      }
+      if (spec.notes) slide.addNotes(spec.notes)
+      return
+    }
+
+    // Stats layout
+    if (hasStats) {
+      addStatsGrid(pptx, slide, palette, spec.stats ?? [], 0.67, contentTop + 0.12, 12.0, availableH - 0.2)
+      if (bullets.length) {
+        addNumberedRows(pptx, slide, palette, bullets, 0.67, contentTop + 0.2, 12.0, 0.6, {
+          fontSize: 12,
+          minFont: 10,
+          background: false,
+          marker: false
+        })
+      }
+      if (spec.notes) slide.addNotes(spec.notes)
+      return
+    }
+
+    // Cards layout (explicit or automatic for 2-4 short bullets)
+    const autoCards =
+      spec.layout === 'cards' ||
+      (!spec.layout && bullets.length >= 2 && bullets.length <= 4 && bullets.every((b) => b.length <= 150))
+    if (autoCards && bullets.length) {
+      addCardsGrid(pptx, slide, palette, bullets, 0.67, contentTop + 0.12, 12.0, availableH - 0.22, spec.text)
+      if (spec.notes) slide.addNotes(spec.notes)
+      return
+    }
+
+    // Rich bullet rows / list
+    if (bullets.length) {
+      addNumberedRows(pptx, slide, palette, bullets, 0.67, contentTop + 0.08, 12.0, availableH - 0.12, {
+        fontSize: bullets.length <= 4 ? 18 : bullets.length <= 6 ? 15.5 : 13.5,
+        minFont: 10.5,
+        background: true,
+        marker: true
+      })
+    } else if (spec.text) {
+      slide.addShape(pptx.ShapeType.roundRect, {
+        x: 0.67,
+        y: contentTop + 0.1,
+        w: 12.0,
+        h: Math.min(availableH - 0.2, 1.9),
+        rectRadius: 0.1,
+        fill: { color: palette.soft, transparency: 0 },
+        line: NO_LINE(palette.soft)
+      })
+      slide.addText(spec.text, {
+        x: 0.95,
+        y: contentTop + 0.26,
+        w: 11.5,
+        h: Math.min(availableH - 0.5, 1.6),
+        fontSize: spec.text.length > 380 ? 14 : 17,
+        color: palette.ink,
         fontFace: 'Segoe UI',
         valign: 'top',
+        lineSpacingMultiple: 1.25,
         margin: 0
       })
     }
-
-    if (spec.table) {
-      const rows = [
-        (spec.table.headers ?? []).map((cell) => String(cell)),
-        ...(spec.table.rows ?? []).map((row) => row.map((cell) => String(cell)))
-      ].filter((row) => row.length)
-      if (rows.length) {
-        const tableRows = rows.map((row, rowIndex) =>
-          row.map((cell) => ({
-            text: cell,
-            options: {
-              bold: rowIndex === 0,
-              color: palette.ink,
-              fill: { color: rowIndex === 0 ? palette.soft : palette.bg },
-              fontSize: rows.length > 8 ? 10 : 12
-            }
-          }))
-        )
-        slide.addTable(tableRows, {
-          x: imageLeft ? 6.9 : 0.75,
-          y,
-          w: textWidth,
-          border: { type: 'solid', pt: 0.5, color: palette.line },
-          valign: 'middle',
-          autoPage: false
-        })
-      }
-    }
-
-    if (spec.chart && spec.chart.series?.length) {
-      const chartType = (
-        {
-          bar: 'bar',
-          line: 'line',
-          pie: 'pie',
-          doughnut: 'doughnut'
-        } as const
-      )[spec.chart.type]
-      const data = spec.chart.series.map((series) => ({
-        name: series.name,
-        labels: spec.chart!.categories,
-        values: series.values
-      }))
-      try {
-        slide.addChart(chartType as any, data, {
-          x: imageLeft ? 6.9 : 0.75,
-          y,
-          w: textWidth,
-          h: 3.0,
-          showLegend: true,
-          legendPos: 'b',
-          catAxisLabelColor: palette.muted,
-          valAxisLabelColor: palette.muted,
-          chartColors: [palette.accent, palette.section, 'C9A227', '7A9E7E', '8E6C88']
-        })
-      } catch {
-        // ignore unsupported chart
-      }
-    }
-
-    if (spec.notes) slide.addNotes(String(spec.notes))
+    if (spec.notes) slide.addNotes(spec.notes)
   })
 
   const data = await pptx.write({ outputType: 'nodebuffer' })
   return Buffer.from(data as Uint8Array)
+}
+
+async function fetchTopicImage(
+  query: string
+): Promise<{ path: string; credit: string } | null> {
+  try {
+    const response = await fetch(
+      `https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}&page_size=6`,
+      {
+        headers: {
+          'User-Agent': 'Assistant/1.4 (presentation image search)',
+          Accept: 'application/json'
+        },
+        signal: AbortSignal.timeout(20_000)
+      }
+    )
+    if (!response.ok) return null
+    const data = (await response.json()) as {
+      results?: Array<{
+        url?: string
+        thumbnail?: string
+        creator?: string
+        license?: string
+        title?: string
+      }>
+    }
+    for (const item of (data.results ?? []).slice(0, 5)) {
+      const url = item.url || item.thumbnail
+      if (!url || !/^https?:\/\//.test(url)) continue
+      try {
+        const imageRes = await fetch(url, {
+          headers: { 'User-Agent': 'Assistant/1.4' },
+          signal: AbortSignal.timeout(20_000)
+        })
+        if (!imageRes.ok) continue
+        const type = (imageRes.headers.get('content-type') ?? '').toLowerCase()
+        if (!type.startsWith('image/')) continue
+        const buffer = Buffer.from(await imageRes.arrayBuffer())
+        if (buffer.length < 1500 || buffer.length > 15 * 1024 * 1024) continue
+        const ext = type.includes('png')
+          ? '.png'
+          : type.includes('webp')
+            ? '.webp'
+            : type.includes('gif')
+              ? '.gif'
+              : '.jpg'
+        const dir = ensureDir(cacheDir())
+        const file = path.join(
+          dir,
+          `slide-${Date.now()}-${Math.random().toString(36).slice(2)}${ext}`
+        )
+        fs.writeFileSync(file, buffer)
+        const credit = [
+          item.creator ? plainTitle(item.creator, 32) : '',
+          item.license ? String(item.license).toUpperCase() : '',
+          'Openverse'
+        ]
+          .filter(Boolean)
+          .join(' / ')
+        return { path: file, credit }
+      } catch {
+        continue
+      }
+    }
+    return null
+  } catch {
+    return null
+  }
 }
 
 function ok(summary: string, file: string, ctx: Parameters<ToolDefinition['run']>[1]): ToolOutcome {
@@ -1208,7 +2139,7 @@ export const docTools: ToolDefinition[] = [
   {
     name: 'create_presentation',
     description:
-      'Создать презентацию PowerPoint (.pptx). Каждый слайд: заголовок и список тезисов (3–6 коротких пунктов). Можно добавить заметки докладчика и картинку (путь внутри рабочей папки). Титульный слайд создаётся автоматически.',
+      'Создать современную презентацию PowerPoint (.pptx). Делай её визуально богатой и разнообразной, а не одинаковые слайды: 6–12 слайдов, чередуй макеты. Обязательно используй разные типы слайдов: title + section (разделы), bullets, cards (2–4 коротких тезиса «Заголовок: описание»), stats (2–4 крупные цифры с подписями), image-right/image-left/full-image с imageQuery (тематические фото подбираются автоматически), quote, table (сравнение/данные), chart (bar/line/pie/doughnut для цифр). Для каждого слайда дай kicker (короткая надстрочная метка), короткий title, 3–5 ёмких тезисов, а где уместно — notes для доклада. Подбери theme под настроение: warm, navy, forest, minimal, midnight, violet, sunset, ocean. Титульный слайд создаётся автоматически.',
     parameters: {
       type: 'object',
       properties: {
@@ -1217,8 +2148,8 @@ export const docTools: ToolDefinition[] = [
         subtitle: { type: 'string', description: 'Подзаголовок на титульном слайде.' },
         theme: {
           type: 'string',
-          enum: ['warm', 'navy', 'forest', 'minimal'],
-          description: 'Цветовая тема: warm, navy, forest или minimal.'
+          enum: ['warm', 'navy', 'forest', 'minimal', 'midnight', 'violet', 'sunset', 'ocean'],
+          description: 'Цветовая тема: warm, navy, forest, minimal, midnight, violet, sunset, ocean.'
         },
         slides: {
           type: 'array',
@@ -1227,14 +2158,16 @@ export const docTools: ToolDefinition[] = [
             type: 'object',
             properties: {
               title: { type: 'string', description: 'Заголовок слайда.' },
+              kicker: { type: 'string', description: 'Короткая надстрочная метка над заголовком (необязательно).' },
+              subtitle: { type: 'string', description: 'Подзаголовок или пояснение (для section/quote/full-image).' },
               bullets: {
                 type: 'array',
                 items: { type: 'string' },
-                description: 'Тезисы слайда.'
+                description: 'Тезисы слайда. Для cards формат «Заголовок: короткое описание».'
               },
               text: {
                 type: 'string',
-                description: 'Дополнительный текст под тезисами (необязательно).'
+                description: 'Дополнительный текст или цитата (необязательно).'
               },
               notes: { type: 'string', description: 'Заметки докладчика (необязательно).' },
               imagePath: {
@@ -1245,9 +2178,26 @@ export const docTools: ToolDefinition[] = [
                 type: 'string',
                 description: 'Прямая ссылка на картинку для слайда (необязательно).'
               },
+              imageQuery: {
+                type: 'string',
+                description: 'Поисковый запрос для автоматического подбора тематического фото (например «space nebula»). Используй для 2–4 слайдов.'
+              },
+              stats: {
+                type: 'array',
+                description: 'Крупные цифры для макета stats.',
+                items: {
+                  type: 'object',
+                  properties: {
+                    value: { type: 'string', description: 'Крупное значение, например «98%» или «12,4 млрд».' },
+                    label: { type: 'string', description: 'Подпись к цифре.' },
+                    detail: { type: 'string', description: 'Короткое пояснение (необязательно).' }
+                  },
+                  required: ['value', 'label']
+                }
+              },
               layout: {
                 type: 'string',
-                enum: ['bullets', 'image-right', 'image-left', 'full-image', 'section', 'quote'],
+                enum: ['bullets', 'cards', 'stats', 'image-right', 'image-left', 'full-image', 'section', 'quote'],
                 description: 'Макет слайда.'
               },
               table: {
@@ -1309,6 +2259,7 @@ export const docTools: ToolDefinition[] = [
         const slides: SlideSpec[] = []
         for (const slide of rawSlides as any[]) {
           let imagePath: string | undefined
+          let imageCredit: string | undefined
           if (typeof slide.imagePath === 'string' && slide.imagePath.trim()) {
             try {
               const resolved = resolveSafePath(ctx, slide.imagePath)
@@ -1320,20 +2271,39 @@ export const docTools: ToolDefinition[] = [
           if (!imagePath && typeof slide.imageUrl === 'string' && slide.imageUrl.trim()) {
             imagePath = (await downloadImageToCache(slide.imageUrl.trim())) ?? undefined
           }
+          if (!imagePath && typeof slide.imageQuery === 'string' && slide.imageQuery.trim()) {
+            const found = await fetchTopicImage(slide.imageQuery.trim())
+            if (found) {
+              imagePath = found.path
+              imageCredit = found.credit
+            }
+          }
           slides.push({
             title: String(slide.title ?? ''),
+            kicker: slide.kicker ? String(slide.kicker) : undefined,
+            subtitle: slide.subtitle ? String(slide.subtitle) : undefined,
             bullets: Array.isArray(slide.bullets)
               ? slide.bullets.map((b: unknown) => String(b))
               : [],
             text: slide.text ? String(slide.text) : undefined,
             notes: slide.notes ? String(slide.notes) : undefined,
             imagePath,
+            imageCredit,
+            stats: Array.isArray(slide.stats)
+              ? slide.stats.map((item: any) => ({
+                  value: String(item?.value ?? ''),
+                  label: String(item?.label ?? ''),
+                  detail: item?.detail ? String(item.detail) : undefined
+                }))
+              : undefined,
             layout:
               slide.layout === 'image-right' ||
               slide.layout === 'image-left' ||
               slide.layout === 'full-image' ||
               slide.layout === 'section' ||
               slide.layout === 'quote' ||
+              slide.layout === 'cards' ||
+              slide.layout === 'stats' ||
               slide.layout === 'bullets'
                 ? slide.layout
                 : undefined,
@@ -1375,11 +2345,10 @@ export const docTools: ToolDefinition[] = [
           })
         }
         const theme =
-          args.theme === 'navy' ||
-          args.theme === 'forest' ||
-          args.theme === 'minimal'
+          typeof args.theme === 'string' &&
+          (PPTX_THEME_IDS as readonly string[]).includes(args.theme)
             ? args.theme
-            : 'warm'
+            : pickPptxTheme(title)
         const buffer = await buildPptx(title, subtitle, slides, theme, ctx.locale)
         fs.writeFileSync(target, buffer)
         return ok(

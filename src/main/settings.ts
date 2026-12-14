@@ -128,6 +128,7 @@ function normalizeOAuth(raw: unknown): OAuthTokens | undefined {
     clientId: typeof value.clientId === 'string' ? value.clientId : undefined,
     email: typeof value.email === 'string' ? value.email : undefined,
     accountId: typeof value.accountId === 'string' ? value.accountId : undefined,
+    orgId: typeof value.orgId === 'string' ? value.orgId : undefined,
     scope: typeof value.scope === 'string' ? value.scope : undefined
   }
 }

@@ -70,7 +70,7 @@ The Windows installer is currently unsigned, so SmartScreen may warn about an un
 
 - **Word (.docx)** from Markdown: headings, lists, tables, code, links.
 - **Excel (.xlsx)**: multiple sheets, headers, column widths, filters, formulas.
-- **PowerPoint (.pptx)**: themes, title slide, bullets, speaker notes, tables, charts and remote images.
+- **PowerPoint (.pptx)**: 8 built-in themes with automatic theme selection, designed title and section slides, cards, big-number stats, full-bleed or side images (automatic topical photos from Openverse with attribution), quotes, tables, charts and speaker notes.
 - **PDF** with Cyrillic support, rendered via Chromium.
 - Edit existing Word and Excel files (with automatic backups in `.backups`).
 - Read attachments: PDF, DOCX, XLSX, PPTX, CSV, HTML, TXT, MD and images. Scanned PDFs are rendered and passed to vision models.
@@ -82,7 +82,7 @@ The Windows installer is currently unsigned, so SmartScreen may warn about an un
 The assistant can call tools on its own and keeps working until it produces a final answer:
 
 - Create and edit documents, spreadsheets, presentations and PDFs.
-- Web search via DuckDuckGo (free, no key) or Tavily / Brave / SearXNG; open pages and extract the main article text; deep research mode with multiple queries and source comparison.
+- **Web search** via DuckDuckGo (free, no key) or Tavily / Brave / SearXNG; automatic fallbacks (Bing with Russian market and decoded redirects, Bing RSS / News RSS, Seznam, Wikipedia), relevance filtering, caching and throttling when an engine rate-limits; open pages and extract the main article text; deep research mode with multiple queries and source comparison.
 - Local knowledge base (RAG) over a folder or the whole computer, with automatic context injection and a `search_knowledge` tool.
 - **Terminal** (`run_command`) — PowerShell on Windows, bash elsewhere. Dangerous-command confirmation by default; optional "confirm everything" and YOLO modes; timeout, output cap and command log.
 - Manage MCP servers and plugins just by asking.
@@ -200,6 +200,7 @@ npm run test:tools   # DOCX/XLSX/PPTX/PDF creation and editing
 npm run test:mcp     # test MCP server connection
 npm run test:plugins # built-in plugins
 npm run test:web     # HTML/XML cleanup for search results and pages
+npm run test:dsml    # DSML tool-call parsing for DeepSeek gateways
 node scripts/smoke-packaged.mjs      # end-to-end packaged app smoke
 node scripts/smoke-terminal.mjs      # terminal YOLO + dangerous command confirmation
 node scripts/smoke-final-answer.mjs  # empty-after-tool fallback

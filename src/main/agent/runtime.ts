@@ -32,6 +32,7 @@ import {
 import { makeCallView } from '../tools/types'
 import type { ToolDefinition, ToolContext, ToolOutcome } from '../tools/types'
 import { buildSystemPrompt } from './system-prompt'
+import { extractDsmlToolCalls, safeStreamingPrefix } from './dsml'
 import { describeError } from './errors'
 import { insultBlockMessage } from '../moderation'
 import { createProviderClient, getModelInfo } from '../provider-client'
@@ -678,10 +679,25 @@ async function runAgent(
 
       let stepText = ''
       let stepHasText = false
+      let streamBuffer = ''
+      let rawStepContent = ''
+      let dsmlStarted = false
       const toolCallMap = new Map<
         number,
         { id: string; name: string; arguments: string }
       >()
+
+      const appendStepText = (chunk: string): void => {
+        if (!chunk) return
+        if (!stepHasText && finalText.trim()) {
+          emit({ type: 'text-delta', text: '\n\n' })
+          finalText += '\n\n'
+        }
+        stepHasText = true
+        stepText += chunk
+        finalText += chunk
+        emit({ type: 'text-delta', text: chunk })
+      }
 
       for await (const chunk of stream) {
         if (signal.aborted) throw new Error('__aborted__')
@@ -695,14 +711,22 @@ async function runAgent(
         }
 
         if (typeof delta.content === 'string' && delta.content) {
-          if (!stepHasText && finalText.trim()) {
-            emit({ type: 'text-delta', text: '\n\n' })
-            finalText += '\n\n'
+          rawStepContent += delta.content
+          if (!dsmlStarted) {
+            streamBuffer += delta.content
+            const safe = safeStreamingPrefix(streamBuffer)
+            if (safe < streamBuffer.length) {
+              const head = streamBuffer.slice(0, safe)
+              streamBuffer = streamBuffer.slice(safe)
+              appendStepText(head)
+              if (/^<\s*(?:[|｜]\s*)?DSML/i.test(streamBuffer)) {
+                dsmlStarted = true
+              }
+            } else {
+              appendStepText(streamBuffer)
+              streamBuffer = ''
+            }
           }
-          stepHasText = true
-          stepText += delta.content
-          finalText += delta.content
-          emit({ type: 'text-delta', text: delta.content })
         }
 
         const rawCalls = Array.isArray(delta.tool_calls) ? delta.tool_calls : []
@@ -721,10 +745,31 @@ async function runAgent(
         }
       }
 
-      const calls = [...toolCallMap.entries()]
-        .sort((a, b) => a[0] - b[0])
-        .map(([, value]) => value)
-        .filter((value) => value.name)
+      if (!dsmlStarted && streamBuffer) {
+        appendStepText(streamBuffer)
+        streamBuffer = ''
+      }
+
+      // Some gateways pass DeepSeek tool calls as DSML text in the content.
+      const parsedDsml = extractDsmlToolCalls(rawStepContent)
+      if (parsedDsml.cleanText.length > stepText.length && parsedDsml.cleanText.startsWith(stepText)) {
+        appendStepText(parsedDsml.cleanText.slice(stepText.length))
+      }
+      if (parsedDsml.calls.length || parsedDsml.cleanText !== stepText) {
+        stepText = parsedDsml.cleanText
+      }
+
+      const calls = [
+        ...[...toolCallMap.entries()]
+          .sort((a, b) => a[0] - b[0])
+          .map(([, value]) => value)
+          .filter((value) => value.name),
+        ...parsedDsml.calls.map((call) => ({
+          id: '',
+          name: call.name,
+          arguments: call.arguments
+        }))
+      ]
 
       if (!calls.length) {
         break

@@ -1,6 +1,6 @@
 # Assistant — что уже сделано
 
-Актуальная версия: **1.2.0**  
+Актуальная версия: **1.3.0**  
 Платформы: **Windows** и **Android**  
 Репозиторий: https://github.com/tim05062012/pomoshchnik
 
@@ -19,6 +19,10 @@ Assistant — настольный и мобильный ИИ-помощник, 
 - Мастер настройки: выбор «Для не шарящих в ПК» или «Профи», вопрос о стране, курируемые варианты для России (OpenCode Go, GitHub Copilot, YandexGPT, GigaChat/Cloud.ru, AI Tunnel, provod.ai, OpenRouter) и для остальных (ChatGPT по подписке + VPN или PAYG), пошаговые рекомендации по пополнению, ключам и настройкам.
 - Новые провайдеры: AI Tunnel, provod.ai, YandexGPT (Yandex AI Studio, Folder ID), GigaChat через Cloud.ru.
 - OpenCode Go: OAuth-вход по коду устройства (без ручного копирования ключа) и проверка лимитов в обоих режимах входа.
+- OpenCode Go OAuth исправлен: автоматически выбирается workspace (заголовок `x-opencode-org-id`), существующие токены чинятся без повторного входа.
+- DSML-вызовы инструментов (DeepSeek через некоторые шлюзы) распознаются из текста и выполняются как обычные tool calls, разметка не попадает в ответ.
+- Поиск: каскад движков (DuckDuckGo с троттлингом и кулдауном, Bing с ru-RU рынком и расшифровкой редиректов, Bing RSS/News RSS, Seznam, Wikipedia), фильтр релевантности, кэш запросов на 10 минут.
+- Презентации: 8 тем, авто-выбор темы, титул и разделы с декором, макеты cards/stats/image/full-image/quote/table/chart, подбор тематических фото через Openverse с указанием автора, таблицы и графики в едином стиле.
 - Папки, теги и архив чатов; оценка расхода по токенам и стоимости.
 - Глобальный хоткей Ctrl+Alt+A: показать и сфокусировать Assistant.
 - OAuth: ChatGPT Plus/Pro, Anthropic Claude Pro/Max, Qwen по коду устройства, OpenRouter (PKCE), OpenCode Go (подписка, API-ключ), GitHub Copilot (OAuth, подписка Copilot).
