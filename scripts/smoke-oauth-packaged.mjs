@@ -141,6 +141,15 @@ try {
   await page.screenshot({ path: path.join(screenshots, 'copilot.png') })
   console.log('Copilot OAuth UI OK')
 
+  await select.selectOption('opencode-go')
+  await page.waitForTimeout(900)
+  const opencode = await page.locator('.oauth-signin').innerText()
+  if (!opencode.toLowerCase().includes('opencode')) {
+    throw new Error(`OpenCode sign-in missing: ${opencode}`)
+  }
+  await page.screenshot({ path: path.join(screenshots, 'opencode.png') })
+  console.log('OpenCode OAuth UI OK')
+
   await select.selectOption('openai')
   await page.waitForTimeout(900)
   if (!(await page.locator('.settings-modal input[type="password"]').count())) {

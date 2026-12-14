@@ -11,6 +11,12 @@ import { beginChatGptOAuth, cancelChatGptOAuth, refreshChatGptOAuth } from './ch
 import { beginQwenOAuth, cancelQwenPolling, refreshQwenOAuth, startQwenPolling } from './qwen'
 import { beginOpenRouterOAuth } from './openrouter'
 import {
+  beginOpenCodeOAuth,
+  cancelOpenCodePolling,
+  refreshOpenCodeOAuth,
+  startOpenCodePolling
+} from './opencode'
+import {
   beginCopilotOAuth,
   cancelCopilotPolling,
   refreshCopilotOAuth,
@@ -123,6 +129,32 @@ export async function startOAuth(presetId: ProviderPresetId): Promise<OAuthStart
       }
     }
 
+    if (preset.oauth === 'opencode') {
+      const device = await beginOpenCodeOAuth()
+      await shell.openExternal(device.verificationUri)
+      emit({ provider: 'opencode', state: 'pending' })
+      startOpenCodePolling(
+        device,
+        (updated) => {
+          emit({
+            provider: 'opencode',
+            state: 'done',
+            email: updated.oauth?.email
+          })
+        },
+        (error) => {
+          emit({ provider: 'opencode', state: 'error', error: error.message })
+        }
+      )
+      return {
+        ok: true,
+        mode: 'device',
+        userCode: device.userCode,
+        verificationUri: device.verificationUri,
+        expiresIn: device.expiresIn
+      }
+    }
+
     if (preset.oauth === 'qwen') {
       const device = await beginQwenOAuth()
       await shell.openExternal(device.verificationUri)
@@ -194,6 +226,7 @@ export function cancelOAuth(provider: OAuthProviderId): void {
   if (provider === 'chatgpt') cancelChatGptOAuth()
   if (provider === 'qwen') cancelQwenPolling()
   if (provider === 'copilot') cancelCopilotPolling()
+  if (provider === 'opencode') cancelOpenCodePolling()
   if (provider === 'anthropic') anthropicPending = null
   emit({ provider, state: 'error', error: 'Sign-in cancelled' })
 }
@@ -207,6 +240,7 @@ async function refreshTokens(
   if (preset.oauth === 'anthropic') return refreshAnthropicOAuth(tokens)
   if (preset.oauth === 'qwen') return refreshQwenOAuth(tokens)
   if (preset.oauth === 'copilot') return refreshCopilotOAuth(tokens)
+  if (preset.oauth === 'opencode') return refreshOpenCodeOAuth(tokens)
   return tokens
 }
 

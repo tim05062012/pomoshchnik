@@ -36,16 +36,27 @@ The Windows installer is currently unsigned, so SmartScreen may warn about an un
 | --- | --- |
 | ![Terminal confirmation](docs/screenshots/terminal.png) | ![Welcome screen](docs/screenshots/welcome.png) |
 
+| Setup wizard | Options for Russia |
+| --- | --- |
+| ![Setup wizard](docs/screenshots/onboarding-mode.png) | ![Options for Russia](docs/screenshots/onboarding-choose.png) |
+
 ## Why Assistant?
 
 - **It actually does things.** Files, spreadsheets, slide decks, PDFs, web research, terminal commands, MCP tools — all from one chat.
 - **Your keys, your data.** API keys are encrypted with Windows DPAPI, history stays on your machine, there is no telemetry, and nothing is sent anywhere except the provider you choose.
-- **Works with almost anything.** 25+ providers: subscription OAuth (ChatGPT, Claude, Qwen, OpenRouter, GitHub Copilot, OpenCode Go), API keys (OpenAI, Anthropic, Gemini, DeepSeek, Groq, Mistral, xAI, Together, Fireworks, Cerebras, Perplexity, Cohere, Kimi, GLM, MiniMax and more), plus local Ollama and LM Studio.
+- **Works with almost anything.** 25+ providers: subscription OAuth (ChatGPT, Claude, Qwen, OpenRouter, GitHub Copilot, OpenCode Go with device sign-in), API keys (OpenAI, Anthropic, Gemini, DeepSeek, Groq, Mistral, xAI, Together, Fireworks, Cerebras, Perplexity, Cohere, Kimi, GLM, MiniMax and more), ruble-friendly gateways (AI Tunnel, provod.ai, OpenRouter), Russian models (YandexGPT, GigaChat via Cloud.ru), plus local Ollama and LM Studio.
 - **No setup ceremony.** No mandatory workspace, no Docker, no server. Install, pick a provider, start chatting.
 - **Desktop + phone.** One account syncs chats, folders, tags and attachments across Windows PCs and Android phones — with end-to-end encryption.
 - **Bilingual UI.** English by default, Russian in one click.
 
 ## Features
+
+### Setup wizard
+
+- **Simple mode** asks two questions: simple vs pro, then where you live. For users outside Russia it offers a ChatGPT subscription (only if you already have Plus/Pro and a VPN) or PAYG options. For Russia it offers OpenCode Go and GitHub Copilot subscriptions, Russian models (YandexGPT in Yandex AI Studio, GigaChat via Cloud.ru), ruble intermediaries (AI Tunnel, provod.ai, OpenRouter) and direct providers.
+- Every option includes step-by-step instructions on where to get a key and how to top up, plus recommended settings (temperature 0.4, automatic context window, tool-capable models).
+- **Pro mode** exposes every provider, custom base URLs, temperature and context window overrides. The custom OpenAI-compatible preset has one-click AI Tunnel and Provod AI examples.
+- **OpenCode Go** supports OAuth device sign-in (no manual key copying) next to personal API keys, with usage meters for 5-hour, weekly and monthly windows.
 
 ### Chat & models
 
@@ -174,10 +185,10 @@ Artifacts land in `release/`.
 
 ## First launch
 
-1. Pick a provider. Default is **ChatGPT (subscription)** — sign in without an API key.
-2. Sign in or paste an API key. The "Where to get a key?" link opens the provider page.
-3. Choose a model (the "List" button fetches available models) and click **Check connection**.
-4. Pick a workspace folder (default `Documents\Assistant`) and click **Start**.
+1. Choose **Simple setup** (not a tech person) or **Pro setup**.
+2. Simple mode asks where you live and shows curated options with payment and key instructions. Pro mode opens the full provider list and advanced settings.
+3. Sign in or paste an API key. Use the "Where to get a key?" and "Top up / pricing" links for provider instructions.
+4. Choose a model (the "List" button fetches available models) and click **Check connection**, then **Start**.
 
 ## Development commands
 
@@ -192,6 +203,7 @@ npm run test:web     # HTML/XML cleanup for search results and pages
 node scripts/smoke-packaged.mjs      # end-to-end packaged app smoke
 node scripts/smoke-terminal.mjs      # terminal YOLO + dangerous command confirmation
 node scripts/smoke-final-answer.mjs  # empty-after-tool fallback
+node scripts/smoke-onboarding.mjs    # setup wizard flows and screenshots
 node scripts/smoke-oauth-packaged.mjs
 node scripts/capture-screenshots.mjs # regenerate README screenshots
 ```

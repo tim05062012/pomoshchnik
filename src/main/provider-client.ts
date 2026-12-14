@@ -18,8 +18,19 @@ export function normalizeBaseUrl(url: string): string {
 
 const OPENCODE_SESSION = `assistant-${randomUUID()}`
 
-export function providerHeaders(presetId: string): Record<string, string> | undefined {
-  const preset = getProviderPreset(presetId as ProviderSettings['presetId'])
+export function providerHeaders(
+  provider: ProviderSettings
+): Record<string, string> | undefined {
+  const presetId = provider.presetId
+  if (presetId === 'yandexgpt') {
+    const folder =
+      /^gpt:\/\/([^/]+)\//.exec(provider.model.trim())?.[1] ?? provider.projectId
+    if (folder && folder !== '<folder_id>') {
+      return { 'OpenAI-Project': folder }
+    }
+    return undefined
+  }
+  const preset = getProviderPreset(presetId)
   if (preset.oauth === 'anthropic') {
     return {
       'anthropic-version': '2023-06-01'
@@ -85,7 +96,7 @@ export async function createProviderClient(
     baseURL: normalizeBaseUrl(active.baseUrl),
     timeout,
     maxRetries,
-    defaultHeaders: providerHeaders(active.presetId)
+    defaultHeaders: providerHeaders(active)
   })
 }
 
@@ -105,7 +116,7 @@ export async function getOpencodeUsage(
   const response = await fetch(`${root}/v1/usage`, {
     headers: {
       Authorization: `Bearer ${token}`,
-      ...(providerHeaders(provider.presetId) ?? {})
+      ...(providerHeaders(provider) ?? {})
     },
     signal: AbortSignal.timeout(20_000)
   })
@@ -321,7 +332,7 @@ async function fetchModelList(
   const base = normalizeBaseUrl(active.baseUrl)
   const headers: Record<string, string> = {
     Accept: 'application/json',
-    ...(providerHeaders(active.presetId) ?? {})
+    ...(providerHeaders(active) ?? {})
   }
   if (token) headers.Authorization = `Bearer ${token}`
   if (active.authMethod === 'oauth' && getProviderPreset(active.presetId).oauth === 'anthropic') {

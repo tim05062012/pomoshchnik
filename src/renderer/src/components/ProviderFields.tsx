@@ -49,7 +49,15 @@ export function ProviderFields({ value, onChange, compact }: Props): React.JSX.E
 
   const preset = getProviderPreset(value.presetId)
   const suggestedModels = models.length ? models.map((model) => model.id) : preset.models
-  const authMethod = value.authMethod ?? (preset.oauth ? 'oauth' : 'apiKey')
+  const authMethod: 'oauth' | 'apiKey' =
+    value.authMethod === 'oauth'
+      ? 'oauth'
+      : preset.oauth && !value.apiKey.trim()
+        ? 'oauth'
+        : value.authMethod ?? (preset.oauth ? 'oauth' : 'apiKey')
+  const yandexFolder =
+    /^gpt:\/\/([^/]+)\//.exec(value.model)?.[1] ?? value.projectId ?? ''
+  const effectiveProvider: ProviderSettings = { ...value, authMethod }
   const connected = Boolean(value.oauth?.accessToken)
   const selectedInfo =
     models.find((model) => model.id === value.model) ??
@@ -104,7 +112,7 @@ export function ProviderFields({ value, onChange, compact }: Props): React.JSX.E
     setLoadingModels(true)
     setLocalError('')
     try {
-      const list = await window.api.listModelDetails(value, locale)
+      const list = await window.api.listModelDetails(effectiveProvider, locale)
       setModels(list)
       if (!list.length) {
         setLocalError(t('Сервер не вернул список моделей. Впишите название вручную.'))
@@ -120,7 +128,7 @@ export function ProviderFields({ value, onChange, compact }: Props): React.JSX.E
     setUsageBusy(true)
     setLocalError('')
     try {
-      const result = await window.api.getOpencodeUsage(value)
+      const result = await window.api.getOpencodeUsage(effectiveProvider)
       setUsage(result)
       if (!result) setLocalError(t('Не удалось получить лимиты OpenCode Go'))
     } catch (error) {
@@ -134,7 +142,7 @@ export function ProviderFields({ value, onChange, compact }: Props): React.JSX.E
     setTesting(true)
     setLocalError('')
     try {
-      const result = await window.api.testProvider(value, locale)
+      const result = await window.api.testProvider(effectiveProvider, locale)
       setTestResult(result)
     } catch (error) {
       setTestResult({ ok: false, message: errorText(error) })
@@ -375,15 +383,49 @@ export function ProviderFields({ value, onChange, compact }: Props): React.JSX.E
       ) : (
         <>
           {value.presetId === 'custom' ? (
-            <label className="field">
-              <span className="field-label">{t('Адрес API (base URL)')}</span>
-              <input
-                type="text"
-                value={value.baseUrl}
-                placeholder="https://api.example.com/v1"
-                onChange={(event) => update({ baseUrl: event.target.value })}
-              />
-            </label>
+            <>
+              <label className="field">
+                <span className="field-label">{t('Адрес API (base URL)')}</span>
+                <input
+                  type="text"
+                  value={value.baseUrl}
+                  placeholder="https://api.example.com/v1"
+                  onChange={(event) => update({ baseUrl: event.target.value })}
+                />
+                <span className="field-hint">
+                  {t(
+                    'Примеры: AI Tunnel — https://api.aitunnel.ru/v1 (ключ sk-aitunnel-…, пополнение от 500 ₽, без VPN); Provod AI — https://api.provod.ai/v1 (ключ sk_…, оплата в рублях).'
+                  )}
+                </span>
+              </label>
+              <div className="quick-presets">
+                <span className="field-label">{t('Подставить пример')}</span>
+                <button
+                  type="button"
+                  className="btn btn-small btn-ghost"
+                  onClick={() =>
+                    update({
+                      baseUrl: 'https://api.aitunnel.ru/v1',
+                      model: value.model || 'deepseek-v4.1-flash'
+                    })
+                  }
+                >
+                  AI Tunnel
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-small btn-ghost"
+                  onClick={() =>
+                    update({
+                      baseUrl: 'https://api.provod.ai/v1',
+                      model: value.model || 'deepseek-v4.1-flash'
+                    })
+                  }
+                >
+                  Provod AI
+                </button>
+              </div>
+            </>
           ) : null}
 
           <label className="field">
@@ -413,63 +455,107 @@ export function ProviderFields({ value, onChange, compact }: Props): React.JSX.E
                 {showKey ? <EyeOff size={17} /> : <Eye size={17} />}
               </button>
             </div>
-            {preset.keyUrl ? (
-              <button
-                type="button"
-                className="link-button"
-                onClick={() => void window.api.openExternal(preset.keyUrl!)}
-              >
-                {t('Где взять ключ?')}
-              </button>
+            {preset.keyUrl || preset.topUpUrl ? (
+              <div className="field-links">
+                {preset.keyUrl ? (
+                  <button
+                    type="button"
+                    className="link-button"
+                    onClick={() => void window.api.openExternal(preset.keyUrl!)}
+                  >
+                    {t('Где взять ключ?')}
+                  </button>
+                ) : null}
+                {preset.topUpUrl ? (
+                  <button
+                    type="button"
+                    className="link-button"
+                    onClick={() => void window.api.openExternal(preset.topUpUrl!)}
+                  >
+                    {t('Пополнить баланс / тарифы')}
+                  </button>
+                ) : null}
+              </div>
             ) : null}
           </label>
-          {preset.id === 'opencode-go' ? (
-            <div className="field">
-              <span className="field-label">{t('Лимиты OpenCode Go')}</span>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                disabled={!value.apiKey.trim() || usageBusy}
-                onClick={() => void loadUsage()}
-              >
-                {usageBusy ? (
-                  <Loader2 size={15} className="spin" />
-                ) : (
-                  <RefreshCw size={15} />
-                )}
-                {t('Проверить лимиты')}
-              </button>
-              {usage ? (
-                <div className="usage-list">
-                  {(['rolling', 'weekly', 'monthly'] as const).map((key) => {
-                    const meter = usage[key]
-                    if (!meter) return null
-                    const label =
-                      key === 'rolling'
-                        ? t('5 часов')
-                        : key === 'weekly'
-                          ? t('Неделя')
-                          : t('Месяц')
-                    return (
-                      <div className="usage-row" key={key}>
-                        <span>{label}</span>
-                        <div className="usage-bar">
-                          <span
-                            style={{
-                              width: `${Math.max(0, Math.min(100, meter.percent))}%`
-                            }}
-                          />
-                        </div>
-                        <strong>{Math.round(meter.percent)}%</strong>
-                      </div>
-                    )
-                  })}
-                </div>
-              ) : null}
-            </div>
-          ) : null}
         </>
       )}
+
+      {preset.id === 'opencode-go' ? (
+        <div className="field">
+          <span className="field-label">{t('Лимиты OpenCode Go')}</span>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            disabled={
+              !(value.authMethod === 'oauth' || authMethod === 'oauth'
+                ? value.oauth?.accessToken
+                : value.apiKey.trim()) || usageBusy
+            }
+            onClick={() => void loadUsage()}
+          >
+            {usageBusy ? (
+              <Loader2 size={15} className="spin" />
+            ) : (
+              <RefreshCw size={15} />
+            )}
+            {t('Проверить лимиты')}
+          </button>
+          {usage ? (
+            <div className="usage-list">
+              {(['rolling', 'weekly', 'monthly'] as const).map((key) => {
+                const meter = usage[key]
+                if (!meter) return null
+                const label =
+                  key === 'rolling'
+                    ? t('5 часов')
+                    : key === 'weekly'
+                      ? t('Неделя')
+                      : t('Месяц')
+                return (
+                  <div className="usage-row" key={key}>
+                    <span>{label}</span>
+                    <div className="usage-bar">
+                      <span
+                        style={{
+                          width: `${Math.max(0, Math.min(100, meter.percent))}%`
+                        }}
+                      />
+                    </div>
+                    <strong>{Math.round(meter.percent)}%</strong>
+                  </div>
+                )
+              })}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {preset.id === 'yandexgpt' ? (
+        <label className="field">
+          <span className="field-label">{t('Folder ID (каталог Yandex Cloud)')}</span>
+          <input
+            type="text"
+            value={yandexFolder === '<folder_id>' ? '' : yandexFolder}
+            placeholder="b1g..."
+            spellCheck={false}
+            onChange={(event) => {
+              const folder = event.target.value.trim()
+              const modelName =
+                /^gpt:\/\/[^/]+\/(.+)$/.exec(value.model.trim())?.[1] ?? 'yandexgpt-5.1'
+              update({
+                projectId: folder,
+                model: `gpt://${folder || '<folder_id>'}/${modelName}`
+              })
+            }}
+          />
+          <span className="field-hint">
+            {t(
+              'Folder ID из настроек каталога. Модель примет вид gpt://<folder_id>/yandexgpt-5.1.'
+            )}
+          </span>
+        </label>
+      ) : null}
 
       <label className="field">
         <span className="field-label">{t('Модель')}</span>

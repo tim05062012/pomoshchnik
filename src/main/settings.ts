@@ -161,6 +161,10 @@ function normalizeProvider(raw: unknown): ProviderSettings {
       p.contextWindow >= 1000 &&
       p.contextWindow <= 10_000_000
         ? Math.round(p.contextWindow)
+        : undefined,
+    projectId:
+      typeof p.projectId === 'string' && p.projectId.trim()
+        ? p.projectId.trim()
         : undefined
   }
 }

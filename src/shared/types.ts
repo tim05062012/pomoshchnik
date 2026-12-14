@@ -76,6 +76,10 @@ export type ProviderPresetId =
   | 'openrouter-oauth'
   | 'opencode-go'
   | 'github-copilot'
+  | 'aitunnel'
+  | 'provod'
+  | 'yandexgpt'
+  | 'gigachat-cloud'
   | 'deepseek'
   | 'gemini'
   | 'anthropic'
@@ -100,7 +104,13 @@ export type ProviderPresetId =
   | 'lmstudio'
   | 'custom'
 
-export type OAuthProviderId = 'chatgpt' | 'anthropic' | 'qwen' | 'openrouter' | 'copilot'
+export type OAuthProviderId =
+  | 'chatgpt'
+  | 'anthropic'
+  | 'qwen'
+  | 'openrouter'
+  | 'copilot'
+  | 'opencode'
 
 export interface OAuthTokens {
   accessToken: string
@@ -119,6 +129,7 @@ export interface ProviderPreset {
   baseUrl: string
   models: string[]
   keyUrl?: string
+  topUpUrl?: string
   hint?: string
   hintEn?: string
   requiresKey: boolean
@@ -138,6 +149,8 @@ export interface ProviderSettings {
   oauth?: OAuthTokens
   /** Manual context window override in tokens. Empty means auto-detect. */
   contextWindow?: number
+  /** Folder / project ID for providers that require it (e.g. YandexGPT). */
+  projectId?: string
 }
 
 export interface ModelInfo {

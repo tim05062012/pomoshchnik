@@ -666,6 +666,13 @@ const EN: Record<string, string> = {
   'Устройства нашли друг друга': 'Devices found each other',
   'Поиск модели…': 'Search models…',
   'Терминал': 'Terminal',
+  'Пополнить баланс / тарифы': 'Top up / pricing',
+  'Folder ID (каталог Yandex Cloud)': 'Folder ID (Yandex Cloud catalog)',
+  'Folder ID из настроек каталога. Модель примет вид gpt://<folder_id>/yandexgpt-5.1.':
+    'Folder ID from the catalog settings. The model becomes gpt://<folder_id>/yandexgpt-5.1.',
+  'Примеры: AI Tunnel — https://api.aitunnel.ru/v1 (ключ sk-aitunnel-…, пополнение от 500 ₽, без VPN); Provod AI — https://api.provod.ai/v1 (ключ sk_…, оплата в рублях).':
+    'Examples: AI Tunnel — https://api.aitunnel.ru/v1 (sk-aitunnel-… key, top up from 500 RUB, no VPN); Provod AI — https://api.provod.ai/v1 (sk_… key, billed in rubles).',
+  'Подставить пример': 'Fill example',
   'Формулирую ответ…': 'Writing the answer…',
   'Вот что удалось получить:': 'Here is what I found:',
   'Модель не вернула ответ. Попробуйте повторить запрос или выбрать другую модель.':

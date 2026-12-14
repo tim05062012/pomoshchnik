@@ -43,6 +43,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
       'o4-mini'
     ],
     keyUrl: 'https://platform.openai.com/api-keys',
+    topUpUrl: 'https://platform.openai.com/settings/organization/billing/overview',
     hint: 'Ключ начинается с sk-…',
     hintEn: 'The key starts with sk-…',
     requiresKey: true
@@ -53,6 +54,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     baseUrl: 'https://api.anthropic.com/v1/',
     models: ['claude-opus-4-5', 'claude-sonnet-4-5', 'claude-haiku-4-5'],
     keyUrl: 'https://console.anthropic.com/settings/keys',
+    topUpUrl: 'https://console.anthropic.com/settings/billing',
     hint: 'Можно войти через Claude Pro/Max или вставить API-ключ.',
     hintEn: 'Sign in with Claude Pro/Max or paste an API key.',
     oauthNote:
@@ -98,11 +100,68 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     requiresKey: true
   },
   {
+    id: 'aitunnel',
+    name: 'AI Tunnel (рубли, PAYG)',
+    nameEn: 'AI Tunnel (RUB, pay-as-you-go)',
+    baseUrl: 'https://api.aitunnel.ru/v1',
+    models: ['deepseek-v4.1-flash', 'gpt-5.4', 'gpt-5.5', 'claude-sonnet-4.5', 'gemini-2.5-flash'],
+    keyUrl: 'https://aitunnel.ru/panel/keys',
+    topUpUrl: 'https://aitunnel.ru/panel/purchase',
+    hint: 'Один ключ ко всем моделям, оплата в рублях. Пополните баланс от 500 ₽ (карта, СБП), создайте ключ sk-aitunnel-… — VPN не нужен.',
+    hintEn:
+      'One key for all major models, paid in rubles. Top up from 500 RUB (card or SBP), create a sk-aitunnel-… key — no VPN needed.',
+    requiresKey: true
+  },
+  {
+    id: 'provod',
+    name: 'provod.ai (рубли, PAYG)',
+    nameEn: 'provod.ai (RUB, pay-as-you-go)',
+    baseUrl: 'https://api.provod.ai/v1',
+    models: ['deepseek-v4.1-flash', 'gpt-5.4', 'claude-sonnet-5', 'gemini-4-neon'],
+    keyUrl: 'https://app.provod.ai/register?next=%2Fapi-keys',
+    topUpUrl: 'https://app.provod.ai/',
+    hint: 'OpenAI-совместимый шлюз с оплатой в рублях за запросы. Создайте API-ключ в кабинете и пополните баланс — VPN не нужен.',
+    hintEn:
+      'OpenAI-compatible gateway billed in rubles per request. Create an API key in the dashboard and top up the balance — no VPN needed.',
+    requiresKey: true
+  },
+  {
+    id: 'yandexgpt',
+    name: 'YandexGPT (Yandex AI Studio)',
+    nameEn: 'YandexGPT (Yandex AI Studio)',
+    baseUrl: 'https://ai.api.cloud.yandex.net/v1',
+    models: ['gpt://<folder_id>/yandexgpt-5.1', 'gpt://<folder_id>/yandexgpt-lite'],
+    keyUrl: 'https://console.yandex.cloud/',
+    topUpUrl: 'https://console.yandex.cloud/billing',
+    hint: 'Нужны API-ключ сервисного аккаунта и Folder ID каталога. Укажите Folder ID ниже — модель gpt://<folder_id>/… соберётся сама. Оплата по токенам в Yandex Cloud.',
+    hintEn:
+      'Requires a service account API key and the catalog Folder ID. Enter the Folder ID below and the gpt://<folder_id>/… model is built automatically. Paid per token in Yandex Cloud.',
+    requiresKey: true
+  },
+  {
+    id: 'gigachat-cloud',
+    name: 'GigaChat / Cloud.ru (API)',
+    nameEn: 'GigaChat via Cloud.ru (API)',
+    baseUrl: 'https://foundation-models.api.cloud.ru/v1',
+    models: [
+      'GigaChat/GigaChat-4-708B-A41',
+      'GigaChat/GigaChat-4-37B-A3',
+      'GigaChat/GigaChat-3-Pro'
+    ],
+    keyUrl: 'https://console.cloud.ru/',
+    topUpUrl: 'https://cloud.ru/products/evolution-ai-factory/catalog-foundation-models',
+    hint: 'GigaChat через OpenAI-совместимый API Cloud.ru. Создайте API-ключ, пополните баланс — оплата по токенам в рублях.',
+    hintEn:
+      'GigaChat through the OpenAI-compatible Cloud.ru API. Create an API key and top up — paid per token in rubles.',
+    requiresKey: true
+  },
+  {
     id: 'deepseek',
     name: 'DeepSeek',
     baseUrl: 'https://api.deepseek.com/v1',
     models: ['deepseek-chat', 'deepseek-reasoner'],
     keyUrl: 'https://platform.deepseek.com/api_keys',
+    topUpUrl: 'https://platform.deepseek.com/top_up',
     hint: 'Недорого и хорошо понимает русский. OAuth недоступен — нужен API-ключ.',
     hintEn: 'Affordable and good at Russian. OAuth is not available — use an API key.',
     requiresKey: true
@@ -121,6 +180,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
       'x-ai/grok-4'
     ],
     keyUrl: 'https://openrouter.ai/keys',
+    topUpUrl: 'https://openrouter.ai/settings/credits',
     hint: 'Удобно: один ключ даёт доступ к десяткам моделей.',
     hintEn: 'Convenient: one key gives access to dozens of models.',
     requiresKey: true
@@ -139,6 +199,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
       'x-ai/grok-4'
     ],
     keyUrl: 'https://openrouter.ai/keys',
+    topUpUrl: 'https://openrouter.ai/settings/credits',
     hint: 'Вход через аккаунт OpenRouter — ключ создаётся автоматически.',
     hintEn: 'Sign in with your OpenRouter account — the key is created automatically.',
     requiresKey: false,
@@ -167,10 +228,17 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
       'grok-4.7'
     ],
     keyUrl: 'https://opencode.ai/auth',
-    hint: 'Подписка OpenCode Go ($10/мес). Вставьте личный API-ключ из OpenCode Console — ключ работает и в Assistant.',
+    topUpUrl: 'https://opencode.ai/go',
+    hint: 'Подписка OpenCode Go ($10/мес). Войдите через аккаунт OpenCode по коду или вставьте личный API-ключ из OpenCode Console.',
     hintEn:
-      'OpenCode Go subscription ($10/month). Paste the personal API key from the OpenCode Console — it works in Assistant too.',
-    requiresKey: true
+      'OpenCode Go subscription ($10/month). Sign in with OpenCode using a device code or paste a personal API key from the OpenCode Console.',
+    oauthNote:
+      'Откроется страница opencode.ai с кодом подтверждения. Введите код в браузере — доступ и лимиты подключатся автоматически.',
+    oauthNoteEn:
+      'opencode.ai opens with a confirmation code. Enter it in the browser and your subscription connects automatically.',
+    requiresKey: true,
+    oauth: 'opencode',
+    protocol: 'openai'
   },
   {
     id: 'github-copilot',
@@ -200,6 +268,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/',
     models: ['gemini-3-pro-preview', 'gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'],
     keyUrl: 'https://aistudio.google.com/apikey',
+    topUpUrl: 'https://console.cloud.google.com/billing',
     hint: 'Есть бесплатный тариф.',
     hintEn: 'Free tier available.',
     requiresKey: true
@@ -216,6 +285,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
       'moonshotai/kimi-k2-instruct'
     ],
     keyUrl: 'https://console.groq.com/keys',
+    topUpUrl: 'https://console.groq.com/settings/billing',
     requiresKey: true
   },
   {
@@ -224,6 +294,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     baseUrl: 'https://api.mistral.ai/v1',
     models: ['mistral-large-latest', 'mistral-medium-latest', 'codestral-latest', 'ministral-8b-latest'],
     keyUrl: 'https://console.mistral.ai/api-keys',
+    topUpUrl: 'https://console.mistral.ai/billing/',
     requiresKey: true
   },
   {
@@ -232,6 +303,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     baseUrl: 'https://api.x.ai/v1',
     models: ['grok-4', 'grok-4-fast', 'grok-3', 'grok-code-fast-1'],
     keyUrl: 'https://console.x.ai/team/default/api-keys',
+    topUpUrl: 'https://console.x.ai/team/default/billing',
     requiresKey: true
   },
   {
