@@ -4,7 +4,6 @@ import fs from 'node:fs'
 import { isInside } from '../paths'
 import { conversationAttachmentsDir } from '../paths'
 import {
-  blockConversation,
   getConversation,
   appendMessage,
   isConversationBlocked,
@@ -18,6 +17,7 @@ import { docTools } from '../tools/docs'
 import { pdfTools } from '../tools/pdf'
 import { manageTools } from '../tools/manage'
 import { terminalTools } from '../tools/terminal'
+import { moderationTools } from '../tools/moderation'
 import { knowledgePrompt, knowledgeTools } from '../tools/knowledge'
 import { searchKnowledge } from '../rag'
 import { estimateTokens } from '../../shared/models'
@@ -33,7 +33,7 @@ import { makeCallView } from '../tools/types'
 import type { ToolDefinition, ToolContext, ToolOutcome } from '../tools/types'
 import { buildSystemPrompt } from './system-prompt'
 import { describeError } from './errors'
-import { insultBlockMessage, isInsult } from '../moderation'
+import { insultBlockMessage } from '../moderation'
 import { createProviderClient, getModelInfo } from '../provider-client'
 import type {
   AgentEvent,
@@ -56,7 +56,8 @@ const builtinTools = new Map<string, ToolDefinition>(
     ...pdfTools,
     ...manageTools,
     ...knowledgeTools,
-    ...terminalTools
+    ...terminalTools,
+    ...moderationTools
   ].map(
     (tool) => [tool.name, tool]
   )
@@ -361,9 +362,12 @@ async function buildHistory(
 
 function toolsForModel(): Array<Record<string, unknown>> {
   const tools: Array<Record<string, unknown>> = []
-  const terminalEnabled = getSettings().terminal.enabled
+  const settings = getSettings()
+  const terminalEnabled = settings.terminal.enabled
+  const guardEnabled = settings.chat.insultGuard
   for (const tool of builtinTools.values()) {
     if (tool.name === 'run_command' && !terminalEnabled) continue
+    if (tool.name === 'block_chat' && !guardEnabled) continue
     tools.push({
       type: 'function',
       function: {
@@ -494,6 +498,7 @@ async function runAgent(
   let finalText = ''
   const allCalls: ToolCallView[] = []
   let assistantSaved = false
+  let blockedDuringRun = false
 
   const saveAssistant = (extra: Partial<ChatMessage>): ChatMessage | null => {
     if (assistantSaved) return null
@@ -512,46 +517,6 @@ async function runAgent(
 
   try {
     emit({ type: 'start' })
-
-    if (settings.chat.insultGuard && isInsult(text)) {
-      const until = Number.MAX_SAFE_INTEGER
-      blockConversation(conversationId, until)
-
-      if (!options.existingUserId) {
-        const offending: ChatMessage = {
-          id: randomUUID(),
-          role: 'user',
-          content: text.trim(),
-          createdAt: Date.now(),
-          attachments: payload.attachments?.length ? payload.attachments : undefined,
-          research: Boolean(payload.research)
-        }
-        appendMessage(conversationId, offending)
-      }
-
-      const blockedText = insultBlockMessage(locale)
-      const refusal = saveAssistant({ error: blockedText })
-      emit({ type: 'blocked', until, message: blockedText })
-      const conv = getConversation(conversationId)
-      if (refusal && conv) {
-        emit({
-          type: 'done',
-          message: refusal,
-          conversation: {
-            id: conv.id,
-            title: conv.title,
-            createdAt: conv.createdAt,
-            updatedAt: conv.updatedAt,
-            messageCount: conv.messages.length,
-            pinned: conv.pinned,
-            blockedUntil: conv.blockedUntil
-          }
-        })
-      } else {
-        emit({ type: 'error', message: blockedText })
-      }
-      return
-    }
 
     let userMessage: ChatMessage
     let preparedAttachments: AttachmentRef[] = []
@@ -608,7 +573,12 @@ async function runAgent(
     const client = await createProviderClient(provider)
     const tools = toolsForModel()
     const modelInfo = getModelInfo(provider)
-    const systemPromptText = buildSystemPrompt(workspace, locale, research)
+    const systemPromptText = buildSystemPrompt(
+      workspace,
+      locale,
+      research,
+      settings.chat.insultGuard
+    )
     const toolTokens = tools.length ? estimateTokens(JSON.stringify(tools)) : 0
     const outputReserve = Math.max(
       2048,
@@ -836,9 +806,41 @@ async function runAgent(
               ? resultPayload.slice(0, TOOL_RESULT_LIMIT) + '…[результат обрезан]'
               : resultPayload
         })
+
+        if (isConversationBlocked(conversationId)) {
+          blockedDuringRun = true
+          break
+        }
       }
 
+      if (blockedDuringRun) break
+
       emit({ type: 'status', text: translate(locale, 'Думаю над результатом…') })
+    }
+
+    if (blockedDuringRun) {
+      const blockedText = insultBlockMessage(locale)
+      const message = saveAssistant({ error: blockedText })
+      emit({ type: 'blocked', until: Number.MAX_SAFE_INTEGER, message: blockedText })
+      const conv = getConversation(conversationId)
+      if (message && conv) {
+        emit({
+          type: 'done',
+          message,
+          conversation: {
+            id: conv.id,
+            title: conv.title,
+            createdAt: conv.createdAt,
+            updatedAt: conv.updatedAt,
+            messageCount: conv.messages.length,
+            pinned: conv.pinned,
+            blockedUntil: conv.blockedUntil
+          }
+        })
+      } else {
+        emit({ type: 'error', message: blockedText })
+      }
+      return
     }
 
     // Some models finish after a tool call without writing a single word.

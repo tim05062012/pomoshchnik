@@ -395,12 +395,33 @@ try {
   console.log('search keys encryption OK')
 
   await page.waitForSelector('.send-button:not(.stop)', { timeout: 90_000 })
+  // The model decides when to block: first offense gets a warning, not a block.
+  await page.fill('.composer-input', 'ты дурак')
+  await page.click('.send-button')
+  await page.waitForFunction(
+    () =>
+      /Предупреждаю: оскорбления запрещены|Warning: insults are not allowed/.test(
+        document.body.innerText
+      ),
+    null,
+    { timeout: 90_000 }
+  )
+  const afterWarning = await page.evaluate(async () => {
+    const list = await window.api.listConversations()
+    return window.api.getConversation(list[0].id)
+  })
+  if (afterWarning?.blockedUntil) {
+    throw new Error('Insult guard blocked the chat on the first offense without a warning')
+  }
+  console.log('insult guard warning OK')
+
+  await page.waitForSelector('.send-button:not(.stop)', { timeout: 90_000 })
   await page.fill('.composer-input', 'ты дурак')
   await page.click('.send-button')
   await page.waitForFunction(
     () => /Chat blocked|Chat is blocked|Чат заблокирован/.test(document.body.innerText),
     null,
-    { timeout: 30_000 }
+    { timeout: 90_000 }
   )
   const conversations = await page.evaluate(() => window.api.listConversations())
   const blockedConversation = await page.evaluate(
@@ -412,6 +433,13 @@ try {
   }
   if (blockedConversation.blockedUntil < Date.now() + 365 * 24 * 60 * 60 * 1000) {
     throw new Error('Insult guard blocked the conversation only temporarily')
+  }
+  const blockCall = [...blockedConversation.messages]
+    .reverse()
+    .flatMap((message) => message.toolCalls ?? [])
+    .find((call) => call.name === 'block_chat')
+  if (!blockCall) {
+    throw new Error('Chat was not blocked through the block_chat tool')
   }
   await page.evaluate(() =>
     window.api.saveSettings({ chat: { insultGuard: false, blockMinutes: 10 } })
@@ -426,7 +454,7 @@ try {
   await page.evaluate(() =>
     window.api.saveSettings({ chat: { insultGuard: true, blockMinutes: 10 } })
   )
-  console.log('insult guard OK (permanent)')
+  console.log('insult guard OK (model-driven, permanent)')
 
   await page.evaluate(() =>
     window.api.saveSettings({

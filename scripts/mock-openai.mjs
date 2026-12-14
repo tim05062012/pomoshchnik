@@ -29,6 +29,18 @@ function textOf(message) {
 }
 
 function buildToolCall(text) {
+  if (/block me|заблокируй чат/i.test(text)) {
+    return {
+      name: 'block_chat',
+      args: { reason: 'explicit test request' }
+    }
+  }
+  if (/(дурак|идиот|\bstupid\b|\bidiot\b)/i.test(text)) {
+    return {
+      name: 'block_chat',
+      args: { reason: 'repeated insults after warning' }
+    }
+  }
   if (/empty after tool|пустой ответ/i.test(text)) {
     return {
       name: 'get_current_datetime',
@@ -223,6 +235,32 @@ const server = http.createServer(async (req, res) => {
       for (let i = 0; i < text.length; i += 5) {
         await sleep(6)
         sendEvent(res, chunk({ content: text.slice(i, i + 5) }))
+      }
+      sendEvent(res, chunk({}, 'stop'))
+      res.write('data: [DONE]\n\n')
+      res.end()
+      return
+    }
+
+    const lastUserText = textOf(lastUser)
+    const insult = /(дурак|идиот|\bstupid\b|\bidiot\b)/i.test(lastUserText)
+    const alreadyWarned = messages.some(
+      (message) =>
+        message.role === 'assistant' &&
+        /предупреждаю: оскорбления запрещены|warning: insults are not allowed/i.test(
+          textOf(message)
+        )
+    )
+    const hasBlockTool = (body.tools ?? []).some(
+      (tool) => tool?.function?.name === 'block_chat'
+    )
+    if (!toolMessage && insult && (!alreadyWarned || !hasBlockTool)) {
+      const warning = /[а-яё]/i.test(lastUserText)
+        ? 'Предупреждаю: оскорбления запрещены. Если продолжишь оскорблять, я заблокирую этот чат навсегда.'
+        : 'Warning: insults are not allowed. If you continue, I will block this chat forever.'
+      for (let i = 0; i < warning.length; i += 5) {
+        await sleep(6)
+        sendEvent(res, chunk({ content: warning.slice(i, i + 5) }))
       }
       sendEvent(res, chunk({}, 'stop'))
       res.write('data: [DONE]\n\n')

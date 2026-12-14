@@ -654,11 +654,11 @@ const EN: Record<string, string> = {
     'found {scanned}, read {indexed}',
   'Поведение': 'Behavior',
   'Защита общения': 'Conversation guard',
-  'Если пользователь оскорбляет помощника, чат блокируется сразу и навсегда. Можно отключить саму защиту, но заблокированный чат восстановить нельзя. Отключать защиту не рекомендуется.':
-    'If the user insults the assistant, the chat is blocked immediately and forever. You can turn the guard itself off, but a blocked chat cannot be restored. Turning the guard off is not recommended.',
+  'Помощник сам следит за общением: сначала предупреждает, что оскорбления запрещены, а если пользователь продолжает оскорблять — блокирует чат навсегда с помощью инструмента block_chat. Блокировку нельзя отменить; защиту можно заранее выключить, но тогда инструмент блокировки недоступен.':
+    'The assistant watches the conversation itself: first it warns that insults are not allowed, and if the user keeps insulting it blocks the chat forever with the block_chat tool. The block cannot be undone; you can turn the guard off in advance, but then the blocking tool is unavailable.',
   'Реагировать на оскорбления': 'React to insults',
-  'Проверка идёт локально: текст не отправляется никуда, кроме выбранного провайдера.':
-    'The check runs locally: text is sent only to the selected provider.',
+  'Решение принимает выбранная модель по инструкции. Отдельного алгоритма и локальных списков слов нет.':
+    'The selected model makes the decision following the skill instructions. There is no local keyword algorithm.',
   'Чат заблокирован навсегда из-за оскорблений':
     'Chat blocked forever because of insults',
   'Блокировка необратима. Единственный способ — заранее выключить защиту, тогда помощник не сможет блокировать чаты.':

@@ -124,7 +124,7 @@ It works standalone (direct to provider with your key) or connected to your PC o
 - Provider keys, search keys and OAuth tokens are encrypted with Windows DPAPI.
 - File tools are restricted to the workspace and current conversation attachments.
 - Web tools block localhost and private IP ranges.
-- Insult guard (optional, on by default): when enabled it can permanently block a chat on insults; there is no unblock UI by design. Disabling it removes the tool but does not restore existing blocks.
+- Insult guard (optional, on by default): there is no local keyword algorithm — the model itself follows a built-in "warn first, block on repeat" skill. On the first direct insult it warns the user; if the user keeps insulting, it calls the `block_chat` tool, which permanently blocks the chat. Criticism of answers is not an insult. Turning the guard off removes the tool and the skill and does not restore existing blocks.
 - MCP secrets in `env` / `headers` are stored in `settings.json` in plain text — only connect servers you trust.
 - Legacy `.doc` / `.xls` are not supported; scans need a vision-capable model.
 
