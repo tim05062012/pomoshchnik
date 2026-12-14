@@ -1,316 +1,225 @@
 # Assistant
 
-Настольное приложение с ИИ-чатом для Windows: поиск в интернете, презентации, таблицы, документы Word и PDF, чтение прикреплённых файлов. Работает с вашим ключом API (BYOK) или входом через аккаунт и не требует папки проекта — как обычная программа.
+**An open-source AI assistant for Windows and Android that doesn't just chat — it gets things done.** It creates Word, Excel, PowerPoint and PDF files, searches the web with sources, reads your documents, runs CLI commands and connects tools through MCP. Bring your own API key (BYOK) or sign in with an account. No mandatory project folder, no telemetry.
 
-Сделано так, чтобы им мог пользоваться человек, далёкий от технологий: крупный интерфейс, простые формулировки, файлы сами сохраняются в понятную папку. При первом запуске интерфейс английский; русский включается одной кнопкой.
+[Русский](README.ru.md) · [Download](../../releases/latest) · [Android](mobile/README.md) · [Release process](RELEASE.md)
 
-Публичный репозиторий: **https://github.com/tim05062012/pomoshchnik**
+[![Release](https://img.shields.io/github/v/release/tim05062012/pomoshchnik?color=b4532d&label=release)](https://github.com/tim05062012/pomoshchnik/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/tim05062012/pomoshchnik/total?color=b4532d)](https://github.com/tim05062012/pomoshchnik/releases)
+[![License](https://img.shields.io/github/license/tim05062012/pomoshchnik?color=b4532d)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Android-b4532d)](#android)
+[![Built with](https://img.shields.io/badge/Electron%20%2B%20React%20%2B%20TypeScript-b4532d)](#tech-stack)
+[![Stars](https://img.shields.io/github/stars/tim05062012/pomoshchnik?style=social)](https://github.com/tim05062012/pomoshchnik/stargazers)
 
-## Что умеет
+![Assistant chat creating a PDF from a single message](docs/screenshots/chat.png)
 
-- **Два языка интерфейса** — русский и английский, переключаются в «Настройках → Вид» без перезапуска.
-- **Чат с ИИ** — потоковые ответы, история бесед, остановка ответа, поиск по истории, закрепление чатов, перегенерация и редактирование последнего сообщения, экспорт беседы в Word/PDF.
-- **BYOK и OAuth** — ChatGPT Plus/Pro, Claude Pro/Max, Qwen по коду устройства, OpenRouter (вход без ключа), OpenCode Go по подписке, GitHub Copilot (OAuth); API-ключи OpenAI, OpenRouter, DeepSeek, Gemini, Anthropic, Groq, Mistral, xAI, Together, Fireworks, Cerebras, Perplexity, Cohere, Moonshot/Kimi, Z.AI/GLM, MiniMax, Nebius, DeepInfra, Novita, Hyperbolic, Ollama, LM Studio и любого своего OpenAI-совместимого сервера. У каждого провайдера сохраняется свой профиль.
-- **Поиск в интернете** — бесплатный DuckDuckGo из коробки; опционально Tavily, Brave или свой SearXNG. Есть режим **глубокого поиска**: несколько запросов, сравнение источников и отчёт со ссылками.
-- **Знания из файлов (RAG)** — локальный индекс рабочей папки или всего компьютера: PDF, Word, Excel, PowerPoint, заметки и код. Помощник сам подставляет подходящие фрагменты в ответ и умеет искать по ним инструментом `search_knowledge`. Настраивается в «Настройки → Знания».
-- **Защита общения** — при оскорблениях чат блокируется сразу и навсегда: восстановить его нельзя. Защита работает только когда включена; её можно заранее выключить, но отключать не рекомендуется.
-- **Запись встреч** — системный звук и микрофон, расшифровка речи, протокол с решениями и задачами, сохранение в `Meetings/*.md`. Аудио не сохраняется.
-- **Синхронизация** — один аккаунт на всех устройствах. Через папку Google Drive/OneDrive или через собственный сервер Assistant Sync (email + пароль, E2E-шифрование). API-ключи и OAuth-токены не синхронизируются.
-- **Android-стриминг** — ответы в мобильном приложении идут потоком, как в Windows.
-- **Android как агент, а не пульт** — 25 провайдеров с отдельным профилем на каждого, быстрое переключение моделей из шапки, вход в Qwen по коду устройства, вложения (изображения, PDF, DOCX, XLSX, PPTX, текст), голосовой ввод и озвучка, приём файлов через «Поделиться», экспорт и генерация Word/Excel/PDF, локальная база знаний, запись встреч, веб-поиск, блокировка по PIN/биометрии, фоновая синхронизация, шаблоны, полнотекстовый поиск по сообщениям, папки, теги и архив, закрепление, переименование чатов, системный промпт, температура, необратимая защита от оскорблений. Если ПК выключен, телефон отвечает сам через API.
-- **Автообновление Android** — проверка новой версии при запуске и раз в 6 часов, скачивание APK с прогрессом, проверка подписи и запуск системного установщика.
-- **Без обязательной папки** — чат работает сразу после входа; папка нужна только для создаваемых документов и меняется в настройках.
-- **Окно контекста** — размер определяется автоматически по модели (провайдер или встроенный каталог), показывается в строке под полем ввода, историю можно ограничить вручную. Старые сообщения аккуратно обрезаются, чтобы запрос не превысил лимит модели.
-- **Чтение страниц** — извлекает основной текст статьи, а не сырой HTML.
-- **Файлы в чате** — PDF, DOCX, XLSX, PPTX, CSV, HTML, TXT, MD и изображения. Сканы PDF автоматически рендерятся в изображения и передаются vision-модели.
-- **Вставка из буфера и скриншоты** — `Ctrl+V` для картинки, кнопка снимка экрана.
-- **Терминал** — агент умеет запускать команды (git, npm, python, ffmpeg). По умолчанию подтверждаются только опасные команды; можно включить подтверждение всех или режим YOLO. Есть таймаут и журнал команд.
-- **Голос** — запись с микрофона и распознавание речи через Whisper-совместимый API; кнопка «Прослушать» читает ответы вслух системным голосом.
-- **Создание документов**:
-  - Word (`.docx`) из Markdown: заголовки, списки, таблицы, код, ссылки;
-  - Excel (`.xlsx`): несколько листов, заголовки, ширины колонок, фильтры, формулы;
-  - PowerPoint (`.pptx`): темы, титульный слайд, тезисы, заметки, таблицы, диаграммы и картинки по ссылке;
-  - PDF с русским текстом (рендер через Chromium).
-- **Редактирование файлов** — замена текста и добавление содержимого в существующий Word, изменение ячеек/строк/листов в Excel. Перед изменением создаётся резервная копия в `.backups`.
-- **Шаблоны** — презентации, письма, заявления, бюджет, список покупок, рецепт, отчёт, открытка, план поездки, школьный доклад.
-- **Файловый менеджер** — список рабочей папки, поиск, предпросмотр изображений, PDF и текста, открытие в программе, удаление в корзину Windows.
-- **Плагины** — встроенные MCP-инструменты, которые поставляются с обновлениями: погода, курсы валют, Википедия, праздники, калькулятор, дата и время, криптовалюты, конвертер единиц, текст/Base64/UUID/пароли. Устанавливаются и включаются в один клик.
-- **MCP** — подключение внешних инструментов по Model Context Protocol (stdio, HTTP, SSE). Агент умеет сам добавлять, менять и удалять MCP-серверы по просьбе пользователя.
-- **Android-приложение** — автономный чат на телефоне или подключение к этому ПК по Wi-Fi: телефон становится экраном, а модели, инструменты и файлы остаются на компьютере. См. [`mobile/README.md`](mobile/README.md).
-- **Локальные данные** — ключи шифруются средствами Windows, история и файлы остаются на компьютере.
+## Download
 
-## Быстрый старт (для разработки)
+Grab the latest build from **[Releases](../../releases/latest)**:
 
-Нужен Node.js 22+ (проверено на Node 26) и Windows.
+| File | What it is |
+| --- | --- |
+| `Assistant-Setup-<version>.exe` | Windows installer (NSIS, per-user) |
+| `Assistant-Portable-<version>.exe` | Windows portable build, no install needed |
+| `Assistant-Android-<version>.apk` | Signed Android APK |
+| `SHA256SUMS.txt` | Checksums for the desktop builds |
+
+The Windows installer is currently unsigned, so SmartScreen may warn about an unknown publisher — click **More info → Run anyway**. Auto-updates are delivered through GitHub Releases.
+
+## Screenshots
+
+| Built-in plugins | Quick model switcher |
+| --- | --- |
+| ![Plugins](docs/screenshots/plugins.png) | ![Models](docs/screenshots/models.png) |
+
+| Dangerous command confirmation | Clean first launch |
+| --- | --- |
+| ![Terminal confirmation](docs/screenshots/terminal.png) | ![Welcome screen](docs/screenshots/welcome.png) |
+
+## Why Assistant?
+
+- **It actually does things.** Files, spreadsheets, slide decks, PDFs, web research, terminal commands, MCP tools — all from one chat.
+- **Your keys, your data.** API keys are encrypted with Windows DPAPI, history stays on your machine, there is no telemetry, and nothing is sent anywhere except the provider you choose.
+- **Works with almost anything.** 25+ providers: subscription OAuth (ChatGPT, Claude, Qwen, OpenRouter, GitHub Copilot, OpenCode Go), API keys (OpenAI, Anthropic, Gemini, DeepSeek, Groq, Mistral, xAI, Together, Fireworks, Cerebras, Perplexity, Cohere, Kimi, GLM, MiniMax and more), plus local Ollama and LM Studio.
+- **No setup ceremony.** No mandatory workspace, no Docker, no server. Install, pick a provider, start chatting.
+- **Desktop + phone.** One account syncs chats, folders, tags and attachments across Windows PCs and Android phones — with end-to-end encryption.
+- **Bilingual UI.** English by default, Russian in one click.
+
+## Features
+
+### Chat & models
+
+- Streaming responses, conversation history, full-text search, pin / rename / archive, folders and tags.
+- Stop generation, regenerate, edit the last message, export a chat to Word or PDF.
+- Quick model switcher from the header: search across every provider you've configured.
+- Automatic context-window detection with visible token usage and accurate history trimming.
+- Per-provider profiles: key, tokens and model are remembered separately.
+
+### Documents & files
+
+- **Word (.docx)** from Markdown: headings, lists, tables, code, links.
+- **Excel (.xlsx)**: multiple sheets, headers, column widths, filters, formulas.
+- **PowerPoint (.pptx)**: themes, title slide, bullets, speaker notes, tables, charts and remote images.
+- **PDF** with Cyrillic support, rendered via Chromium.
+- Edit existing Word and Excel files (with automatic backups in `.backups`).
+- Read attachments: PDF, DOCX, XLSX, PPTX, CSV, HTML, TXT, MD and images. Scanned PDFs are rendered and passed to vision models.
+- Paste screenshots from the clipboard, capture the screen, drag and drop files.
+- Built-in file manager with previews for images, PDF and text.
+
+### Agent tools
+
+The assistant can call tools on its own and keeps working until it produces a final answer:
+
+- Create and edit documents, spreadsheets, presentations and PDFs.
+- Web search via DuckDuckGo (free, no key) or Tavily / Brave / SearXNG; open pages and extract the main article text; deep research mode with multiple queries and source comparison.
+- Local knowledge base (RAG) over a folder or the whole computer, with automatic context injection and a `search_knowledge` tool.
+- **Terminal** (`run_command`) — PowerShell on Windows, bash elsewhere. Dangerous-command confirmation by default; optional "confirm everything" and YOLO modes; timeout, output cap and command log.
+- Manage MCP servers and plugins just by asking.
+- **Safety net:** if a model stops after a tool call without writing an answer, Assistant asks it once more for a final response and falls back to the tool output instead of showing an empty message.
+
+### Built-in plugins
+
+One-click MCP tools shipped with app updates:
+
+| Plugin | Tools |
+| --- | --- |
+| Weather | Current weather and forecast (Open-Meteo, no key) |
+| Exchange rates | Official rates from the Bank of Russia |
+| Wikipedia | Article search and summaries |
+| Holidays | Public holidays and days off by country |
+| Calculator | Expressions, roots, trigonometry, random numbers |
+| Date & time | Current time in any time zone and UTC |
+| Crypto | BTC, ETH and other coins in USD/RUB via CoinGecko |
+| Unit converter | Length, mass, volume, temperature |
+| Text utilities | Text stats, Base64, UUID, password generator |
+
+### MCP & extensibility
+
+Connect any Model Context Protocol server over stdio, HTTP or SSE. Tools become available to the model automatically, and Windows `npx` / `.cmd` / `.bat` commands work without extra wrapping. See the [MCP section in README.ru.md](README.ru.md#mcp) for a JSON example.
+
+### Voice & meetings
+
+- Microphone input with Whisper-compatible transcription and read-aloud with Windows voices.
+- Meeting recorder: system audio + microphone, transcript, decisions and action items saved to `Meetings/*.md`. Audio is not stored.
+
+### Sync across devices
+
+Three options in **Settings → Sync**:
+
+1. **MQTT (no own server)** — one account code for all devices, public broker `broker.hivemq.com`, AES-GCM end-to-end encryption. Devices discover each other and ask which device's chats to keep.
+2. **Folder** — Google Drive, OneDrive, Yandex Disk or any synced folder, optionally encrypted with a password.
+3. **Self-hosted cloud** — `sync-server/` (Node + SQLite), email + password, multiple devices, E2E encryption. Docker image included.
+
+Chat folders, tags, archive state, deletions (tombstones) and attachments (images, extracted text) are synced. API keys and OAuth tokens are never synced.
+
+### Android
+
+The `mobile/` app mirrors the desktop feature set for phones: 25 providers with per-provider profiles, model switcher, Qwen device-code sign-in, attachments (images, PDF, DOCX, XLSX, PPTX, text), voice input and TTS, share target, document generation/export, on-device knowledge base, DuckDuckGo search, meeting recorder, PIN/biometric app lock, background sync with MQTT, folders/tags/archive, usage estimate and auto-update with signature verification.
+
+It works standalone (direct to provider with your key) or connected to your PC over Wi-Fi, where models, tools, RAG and workspace files stay on the computer.
+
+### Privacy & security
+
+- No telemetry. Data goes only to your chosen provider and sites the model opens on request.
+- Provider keys, search keys and OAuth tokens are encrypted with Windows DPAPI.
+- File tools are restricted to the workspace and current conversation attachments.
+- Web tools block localhost and private IP ranges.
+- Insult guard (optional, on by default): when enabled it can permanently block a chat on insults; there is no unblock UI by design. Disabling it removes the tool but does not restore existing blocks.
+- MCP secrets in `env` / `headers` are stored in `settings.json` in plain text — only connect servers you trust.
+- Legacy `.doc` / `.xls` are not supported; scans need a vision-capable model.
+
+## Tech stack
+
+```mermaid
+flowchart LR
+    R[React renderer] -->|window.api| P[Preload bridge]
+    P --> M[Electron main process]
+    M --> A[Agent runtime & tools]
+    M --> S[Encrypted settings & history]
+    M --> Y[Sync: MQTT / folder / cloud]
+    M --> C[Local server for Android]
+    A --> T[Documents · Web · RAG · Terminal · MCP]
+    A --> L[Provider client: OAuth / API / local]
+    Y --> S2[(Other devices)]
+```
+
+- **Desktop:** Electron + React + TypeScript, `electron-builder` for NSIS and portable builds, `electron-updater` for auto-updates.
+- **Agent:** custom tool-calling loop with streaming, context budgeting and built-in MCP client/server.
+- **Documents:** `docx`, `exceljs`, `pptxgenjs`, PDF via Chromium printing.
+- **Sync:** MQTT with AES-256-GCM, folder sync, and a small Node/SQLite sync server.
+- **Android:** Capacitor + React, signed release APK built in CI.
+
+## Quick start (development)
+
+Requirements: Node.js 22+ (tested on Node 26), Windows for desktop builds.
 
 ```bash
 npm install
 npm run dev
 ```
 
-Если Electron не скачался автоматически:
+If Electron did not download automatically:
 
 ```bash
 node node_modules/electron/install.js
 ```
 
-## Сборка установщика
+Build the installer and portable build:
 
 ```bash
 npm run dist
 ```
 
-Готовый файл появится в `release/Assistant-Setup-<версия>.exe`. Актуальная версия и готовый установщик — в разделе **Releases** на GitHub.
+Artifacts land in `release/`.
 
-Без сертификата подписи Windows SmartScreen показывает предупреждение «Неизвестный издатель». Чтобы подписывать релиз, добавьте в GitHub Secrets сертификат:
+## First launch
 
-- `CSC_LINK` — путь к `.pfx`/`.p12` или base64-строка сертификата;
-- `CSC_KEY_PASSWORD` — пароль сертификата.
+1. Pick a provider. Default is **ChatGPT (subscription)** — sign in without an API key.
+2. Sign in or paste an API key. The "Where to get a key?" link opens the provider page.
+3. Choose a model (the "List" button fetches available models) and click **Check connection**.
+4. Pick a workspace folder (default `Documents\Assistant`) and click **Start**.
 
-Workflow передаёт эти секреты в `electron-builder`; если они не заданы, сборка проходит без подписи. Для EV-сертификата можно вместо этого настроить Azure Trusted Signing и передать `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, а в `electron-builder.yml` добавить блок `win.azureSignOptions` с именем издателя, endpoint и профилем сертификата. После подписи SmartScreen доверяет издателю, а автообновления проверяют подпись установщика.
-
-## Android
-
-Мобильная версия лежит в `mobile/`. Она собирается отдельно через Capacitor:
+## Development commands
 
 ```bash
-cd mobile
-npm install
-npm run build
-npx cap sync android
-cd android
-./gradlew assembleRelease
+npm run dev          # hot-reload development
+npm run build        # build to out/
+npm run typecheck    # TypeScript check
+npm run test:tools   # DOCX/XLSX/PPTX/PDF creation and editing
+npm run test:mcp     # test MCP server connection
+npm run test:plugins # built-in plugins
+node scripts/smoke-packaged.mjs      # end-to-end packaged app smoke
+node scripts/smoke-terminal.mjs      # terminal YOLO + dangerous command confirmation
+node scripts/smoke-final-answer.mjs  # empty-after-tool fallback
+node scripts/smoke-oauth-packaged.mjs
+node scripts/capture-screenshots.mjs # regenerate README screenshots
 ```
 
-Подписанный APK появится в `mobile/android/app/build/outputs/apk/release/app-release.apk`. Для локальной сборки нужен `mobile/android/keystore.properties` и keystore (не коммитятся). Подробности, JDK 21, подпись keystore и подключение к ПК — в [`mobile/README.md`](mobile/README.md). GitHub Actions собирает подписанный release APK (если заданы секреты `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) и прикладывает его к релизу как `Assistant-Android-<версия>.apk`.
+Environment variables: `POMOSHCHNIK_USER_DATA` (separate data directory for tests/portable mode), `POMOSHCHNIK_DEBUG_PORT` (Chromium remote debugging port).
 
-В приложении на телефоне два режима:
-
-- **Автономно** — прямой чат с выбранным провайдером по API-ключу; ответы идут потоком. Ключ хранится на телефоне.
-- **Через компьютер** — «Настройки → Телефон» на ПК включает локальный сервер, телефон подключается по адресу и шестизначному коду. В этом режиме доступны инструменты, документы, RAG и файлы рабочей папки.
-
-## Синхронизация между устройствами
-
-Три варианта в «Настройки → Синхронизация»:
-
-1. **MQTT** — без своего сервера. Один код аккаунта на всех устройствах, публичный брокер `broker.hivemq.com`, E2E-шифрование AES-GCM. Устройства находят друг друга и показывают окно выбора: с какого устройства взять чаты и настройки. После выбора на одном устройстве окно исчезает на всех, и они синхронизируются. Для стабильности можно указать свой MQTT-брокер.
-2. **Папка** — Google Drive, OneDrive, Яндекс.Диск или другой клиент. Чаты и настройки шифруются паролем (необязательно).
-3. **Облако** — собственный сервер `sync-server/`. Email + пароль, несколько устройств в одном аккаунте, E2E-шифрование.
-
-```bash
-cd sync-server
-npm start
-```
-
-Для Docker: `docker build -t assistant-sync .` и `docker run -p 47900:47900 -v assistant-sync-data:/data assistant-sync`. Для доступа из интернета поставьте сервер за HTTPS или Cloudflare Tunnel. Подробности — в [`sync-server/README.md`](sync-server/README.md).
-
-## Первый запуск
-
-1. Выберите провайдера. По умолчанию — **ChatGPT (подписка)**: вход через ChatGPT Plus/Pro без API-ключа.
-2. Войдите в аккаунт или вставьте API-ключ. Ссылка «Где взять ключ?» ведёт на страницу провайдера.
-3. Укажите модель. Кнопка «Список» подгружает доступные модели с сервера; можно вписать название вручную.
-4. Нажмите «Проверить подключение».
-5. Выберите рабочую папку (по умолчанию `Документы\Assistant`) и нажмите «Начать».
-
-Ключи и OAuth-токены хранятся только на этом компьютере в зашифрованном виде и отправляются только выбранному провайдеру. Для каждого провайдера сохраняется свой профиль: ключ, токены и модель.
-
-### Вход через аккаунт и API-ключи
-
-- **ChatGPT Plus/Pro** — вход через аккаунт (экспериментально; в некоторых странах OpenAI может отклонить вход, тогда используйте API-ключ).
-- **Anthropic Claude Pro/Max** — вход через Claude Code OAuth (экспериментально) или обычный API-ключ.
-- **Qwen** — вход по коду устройства или API-ключ DashScope.
-- **OpenRouter** — вход через аккаунт OpenRouter (PKCE, без своего сервера): ключ создаётся автоматически.
-- **DeepSeek** — только API-ключ, OAuth у DeepSeek нет.
-- **Остальные провайдеры** — API-ключ и необязательный свой base URL.
-
-У каждого провайдера можно загрузить актуальный список моделей кнопкой «Список»; если сервер не отдаёт список — впишите название вручную.
-
-### Где взять ключи
-
-| Провайдер | Ссылка |
-| --- | --- |
-| OpenAI | https://platform.openai.com/api-keys |
-| OpenRouter | https://openrouter.ai/keys |
-| DeepSeek | https://platform.deepseek.com/api_keys |
-| Gemini | https://aistudio.google.com/apikey |
-| Anthropic | https://console.anthropic.com/settings/keys |
-| Groq | https://console.groq.com/keys |
-| Mistral | https://console.mistral.ai/api-keys |
-| Qwen / DashScope | https://bailian.console.aliyun.com/ |
-| xAI Grok | https://console.x.ai/ |
-| Together | https://api.together.xyz/settings/api-keys |
-| Fireworks | https://fireworks.ai/account/api-keys |
-| Cerebras | https://cloud.cerebras.ai/ |
-| Perplexity | https://www.perplexity.ai/settings/api |
-| Cohere | https://dashboard.cohere.com/api-keys |
-| Moonshot / Kimi | https://platform.moonshot.ai/console/api-keys |
-| Z.AI / GLM | https://z.ai/manage-apikey/apikey-list |
-| MiniMax | https://platform.minimax.io/ |
-| Nebius | https://studio.nebius.com/settings/api-keys |
-| DeepInfra | https://deepinfra.com/dash/api_keys |
-| Novita | https://novita.ai/settings/key-management |
-| Hyperbolic | https://app.hyperbolic.xyz/settings |
-
-Ollama работает локально без ключа: установите [Ollama](https://ollama.com), скачайте модель (`ollama pull qwen2.5:7b`) и выберите провайдера «Ollama». LM Studio работает так же через локальный сервер.
-
-## Как пользоваться
-
-Просто напишите, что нужно:
-
-- «Сделай презентацию про здоровое питание, 8 слайдов».
-- «Собери таблицу расходов семьи на месяц».
-- «Найди, какие выставки идут в Москве на этой неделе».
-- «Прочитай этот PDF и перескажи главное».
-- «Сделай договор в Word по этому образцу».
-
-Файлы можно перетащить в окно, нажать «Прикрепить», вставить картинку из буфера или сделать снимок экрана. Готовые документы появляются карточкой с кнопками «Открыть» и «Показать в папке».
-
-Полезные настройки:
-
-- **Вид** — язык (RU/EN), светлая/тёмная тема и крупный шрифт.
-- **Файлы** — рабочая папка.
-- **Интернет** — ключи Tavily/Brave, свой SearXNG, модель распознавания речи.
-- **Плагины** — встроенные погода, курсы валют, Википедия и праздники.
-- **MCP** — дополнительные инструменты; серверы можно добавлять вручную или попросить агента.
-
-Для сканов и фотографий нужна vision-модель (OpenAI, Gemini, Claude и подобные). Если модель не поддерживает изображения, распознавание сканов не сработает.
-
-## MCP
-
-В «Настройках → MCP» укажите JSON-массив серверов. Пример:
-
-```json
-[
-  {
-    "name": "Файлы",
-    "enabled": true,
-    "transport": "stdio",
-    "command": "npx",
-    "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:\\Users\\Имя\\Documents"]
-  },
-  {
-    "name": "Мой сервер",
-    "enabled": true,
-    "transport": "http",
-    "url": "https://example.com/mcp",
-    "headers": { "Authorization": "Bearer ..." }
-  }
-]
-```
-
-После сохранения серверы подключаются автоматически, их инструменты становятся доступны модели. На Windows команды `npx`, `npm`, `.cmd` и `.bat` запускаются через `cmd.exe` — специально ничего оборачивать не нужно.
-
-Агент тоже умеет управлять списком MCP: попросите «добавь MCP-сервер …», «выключи сервер …» или «удали …». Он использует инструмент `manage_mcp` и меняет те же настройки.
-
-## Плагины
-
-Плагины — это те же MCP-серверы, но созданные вместе с приложением и распространяемые с его обновлениями. Пользователь не может добавить произвольный плагин: список плагинов расширяется только новой версией приложения.
-
-Сейчас доступны:
-
-- **Погода** — текущая погода и прогноз по Open-Meteo, без ключа.
-- **Курсы валют** — официальные курсы ЦБ РФ.
-- **Википедия** — поиск статьи и краткая справка.
-- **Праздники** — официальные праздники и выходные по странам.
-
-В «Настройках → Плагины» их можно установить, включить, выключить и удалить. Агент может делать то же самое через инструмент `manage_plugins`, если пользователь прямо попросит.
-
-## Где лежат данные
-
-- **Рабочая папка** — по умолчанию `Документы\Assistant`. Там создаются документы.
-- **Настройки** — `%APPDATA%\pomoshchnik\settings.json` (ключи зашифрованы DPAPI).
-- **История чатов** — `%APPDATA%\pomoshchnik\conversations\`.
-- **Прикреплённые файлы** — `%APPDATA%\pomoshchnik\attachments\<id беседы>\`.
-
-Точные пути всегда видны в «Настройках → О программе».
-
-## Безопасность и ограничения
-
-- Приложение не отправляет данные никуда, кроме выбранного провайдера API и сайтов, которые открывает по просьбе модели. Телеметрии нет.
-- Ключи провайдера, Tavily и Brave шифруются средствами Windows. Токены внутри MCP-конфигурации (поля `env` и `headers`) хранятся в `settings.json` в открытом виде — не подключайте чужие MCP-серверы.
-- Инструменты работы с файлами ограничены рабочей папкой и папкой вложений текущей беседы. Абсолютные пути вне них отклоняются.
-- Веб-запросы к localhost и приватным диапазонам IP блокируются.
-- Старые форматы `.doc` и `.xls` не читаются — попросите сохранить файл в `.docx`/`.xlsx`.
-- Сканы PDF и фото распознаются через vision-модель. Офлайн-OCR-движка в сборке нет, поэтому для сканов нужен провайдер, поддерживающий изображения.
-- Голосовой ввод зависит от провайдера: нужен Whisper-совместимый endpoint и модель транскрипции. Озвучка использует системные голоса Windows.
-- Плагины добавляются только с обновлениями приложения; произвольный плагин установить нельзя (для этого есть MCP).
-- Для работы нужен интернет и действующий ключ провайдера (кроме локальной Ollama).
-
-## Автообновления
-
-Установленная версия сама проверяет GitHub Releases:
-
-- через 20 секунд после запуска и далее каждые 6 часов;
-- при наличии новой версии скачивает обновление в фоне;
-- показывает баннер с прогрессом и кнопкой «Перезапустить»;
-- также проверку можно запустить вручную: «Настройки → О программе → Проверить обновления».
-
-Автообновления работают только в установленной версии (не в `npm run dev`). Источник обновлений задан в `electron-builder.yml` (`publish: github`), а установщик получает файл `app-update.yml` автоматически.
-
-### Как выпустить новую версию
-
-Вариант 1 — через GitHub Actions (рекомендуется):
-
-```bash
-npm version patch   # или minor / major — создаст коммит и тег
-git push --follow-tags
-```
-
-Workflow `.github/workflows/release.yml` соберёт приложение на Windows и опубликует релиз с установщиком, `.blockmap` и `latest.yml`. После этого установленные версии увидят обновление.
-
-Вариант 2 — локально:
-
-```powershell
-$env:GH_TOKEN = gh auth token
-npm run release
-```
-
-`electron-builder` создаст релиз `v<версия>` и загрузит туда все файлы, нужные автообновлению.
-
-## Разработка
-
-Структура:
+## Project structure
 
 ```
-src/main/          Electron main: настройки, история, агент, инструменты, MCP
-src/preload/       Безопасный мост window.api
-src/renderer/      React-интерфейс
-src/shared/        Общие типы, пресеты провайдеров, каталог моделей
-src/main/rag.ts    Локальный индекс рабочей папки для RAG
-src/main/companion.ts  Локальный сервер для Android-приложения
-src/main/sync.ts      Синхронизация через папку и облачный аккаунт
-sync-server/       Сервер аккаунтов и зашифрованных чатов (Node/SQLite)
-mobile/            Android-клиент на Capacitor (автономный и через ПК)
-scripts/           Тесты, smoke-тесты интерфейса и Android
+src/main/          Electron main: settings, history, agent, tools, MCP, sync
+src/preload/       Safe window.api bridge
+src/renderer/      React UI
+src/shared/        Shared types, provider presets, model catalog, i18n
+sync-server/       Self-hosted sync server (Node + SQLite, Docker)
+mobile/            Android client (Capacitor)
+scripts/           Smoke tests, mocks, screenshot capture
+docs/              Screenshots and launch materials
 ```
 
-Команды:
+## Release process
 
-```bash
-npm run dev          # запуск с горячей перезагрузкой
-npm run build        # сборка в out/
-npm run typecheck    # проверка TypeScript
-npm run test:tools    # создание/редактирование DOCX и XLSX, PPTX с таблицами и диаграммами, PDF, поиск
-npm run test:mcp      # подключение тестового MCP-сервера
-npm run test:plugins  # встроенные плагины: погода, валюты, Википедия, праздники
-node scripts/smoke.mjs           # end-to-end тест UI в режиме разработки
-node scripts/smoke-en.mjs        # английский интерфейс: шаблоны, файлы, плагины
-node scripts/smoke-packaged.mjs  # end-to-end тест собранного приложения
-node scripts/smoke-companion-packaged.mjs  # сервер для телефона: сопряжение и чат
-node scripts/smoke-sync.mjs      # синхронизация чатов/настроек через папку
-node scripts/smoke-cloud-sync.mjs # облачная синхронизация между двумя профилями
-node scripts/smoke-android.mjs   # Android-приложение: автономный чат и стриминг (нужен эмулятор)
-node scripts/smoke-android-companion.mjs  # Android через ПК
-node scripts/smoke-android-sync.mjs       # Android: облачная синхронизация
-npm run dist         # установщик Windows
-npm run release      # сборка + публикация релиза на GitHub (нужен GH_TOKEN)
-```
+Pushing a tag like `v1.1.0` triggers GitHub Actions to build the Windows installer, portable build, blockmap, checksums, `latest.yml` and the signed Android APK, then attach everything to the GitHub Release. Full checklist: [RELEASE.md](RELEASE.md).
 
-Дополнительные переменные окружения:
+To sign Windows builds, add `CSC_LINK` and `CSC_KEY_PASSWORD` to repository secrets; `electron-builder` picks them up automatically.
 
-- `POMOSHCHNIK_USER_DATA` — отдельная папка данных (удобно для тестов и портативного режима).
-- `POMOSHCHNIK_DEBUG_PORT` — порт удалённой отладки Chromium.
+## Contributing
 
-## Лицензия
+Issues and pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). If you like the project, a ⭐ helps others find it.
 
-MIT. Проект не связан с OpenAI, Anthropic, Google и другими провайдерами.
+## License
+
+MIT. Not affiliated with OpenAI, Anthropic, Google or any other provider.

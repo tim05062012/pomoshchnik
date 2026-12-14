@@ -9,32 +9,65 @@ import type { ToolContext, ToolDefinition, ToolOutcome } from './types'
 
 const MAX_OUTPUT = 200_000
 
-const DANGEROUS = [
-  /(^|\s)format(\s|$)/i,
-  /diskpart/i,
-  /(^|\s)(shutdown|restart-computer|stop-computer)(\s|$)/i,
-  /remove-item\s+.*-recurse/i,
-  /(^|\s)(rm|del|erase|rd|rmdir)\s+.*(\/s|\/q|-rf|-r\s+-f|\/f)/i,
-  /reg\s+delete/i,
-  /bcdedit/i,
-  /vssadmin\s+delete/i,
-  /cipher\s+\/w/i,
-  /takeown\s+\/f/i,
-  /icacls\s+.*\/reset/i,
-  /net\s+user\s+.*\/delete/i,
-  /sc\s+delete/i,
-  /taskkill\s+.*\/f/i,
-  /(curl|wget|iwr|invoke-webrequest).*(\|\s*(iex|bash|sh|powershell))/i,
-  /(^|\s)(dd|mkfs)(\s|$)/i,
-  /chmod\s+-r\s+777\s+\//i,
-  /sudo\s+rm/i,
-  />\s*(\/dev\/sd|\\\\\.\\physicaldrive)/i,
-  /:\(\)\s*\{/i
+const DANGEROUS: Array<{ pattern: RegExp; ru: string; en: string }> = [
+  { pattern: /(^|\s)format(\s|$)/i, ru: 'форматирование диска', en: 'disk formatting' },
+  { pattern: /diskpart/i, ru: 'работа с разделами диска', en: 'disk partitioning' },
+  {
+    pattern: /(^|\s)(shutdown|restart-computer|stop-computer)(\s|$)/i,
+    ru: 'выключение или перезагрузка компьютера',
+    en: 'shutting down or restarting the computer'
+  },
+  {
+    pattern: /remove-item\s+.*-recurse/i,
+    ru: 'рекурсивное удаление файлов',
+    en: 'recursive file deletion'
+  },
+  {
+    pattern: /(^|\s)(rm|del|erase|rd|rmdir)\s+.*(\/s|\/q|-rf|-r\s+-f|\/f)/i,
+    ru: 'рекурсивное удаление файлов',
+    en: 'recursive file deletion'
+  },
+  { pattern: /reg\s+delete/i, ru: 'изменение реестра', en: 'registry modification' },
+  { pattern: /bcdedit/i, ru: 'изменение загрузчика', en: 'boot configuration change' },
+  {
+    pattern: /vssadmin\s+delete/i,
+    ru: 'удаление теневых копий',
+    en: 'deleting shadow copies'
+  },
+  { pattern: /cipher\s+\/w/i, ru: 'очистка диска', en: 'disk wiping' },
+  {
+    pattern: /takeown\s+\/f|icacls\s+.*\/reset/i,
+    ru: 'смена прав доступа',
+    en: 'permission changes'
+  },
+  {
+    pattern: /net\s+user\s+.*\/delete|sc\s+delete|taskkill\s+.*\/f/i,
+    ru: 'удаление пользователя, службы или процесса',
+    en: 'deleting a user, service or process'
+  },
+  {
+    pattern: /(curl|wget|iwr|invoke-webrequest).*(\|\s*(iex|bash|sh|powershell))/i,
+    ru: 'загрузка и выполнение кода из сети',
+    en: 'downloading and running remote code'
+  },
+  {
+    pattern: /(^|\s)(dd|mkfs)(\s|$)|>\s*(\/dev\/sd|\\\\\.\\physicaldrive)/i,
+    ru: 'низкоуровневая запись на диск',
+    en: 'raw disk write'
+  },
+  {
+    pattern: /chmod\s+-r\s+777\s+\/|sudo\s+rm|:\(\)\s*\{/i,
+    ru: 'опасная системная команда',
+    en: 'dangerous system command'
+  }
 ]
 
-function dangerousReason(command: string): string | undefined {
-  const match = DANGEROUS.find((pattern) => pattern.test(command))
-  return match ? `Опасная команда (${match.source.slice(0, 60)})` : undefined
+function dangerousReason(command: string, locale: 'ru' | 'en'): string | undefined {
+  const match = DANGEROUS.find((item) => item.pattern.test(command))
+  if (!match) return undefined
+  return locale === 'en'
+    ? `Potentially dangerous command: ${match.en}`
+    : `Потенциально опасная команда: ${match.ru}`
 }
 
 function truncate(value: string): string {
@@ -162,7 +195,7 @@ export const terminalTools: ToolDefinition[] = [
             settings.terminal.timeoutSeconds
         )
       )
-      const reason = dangerousReason(command)
+      const reason = dangerousReason(command, ctx.locale)
       const needsConfirm =
         settings.terminal.confirmMode === 'all' ||
         (settings.terminal.confirmMode === 'dangerous' && Boolean(reason))
