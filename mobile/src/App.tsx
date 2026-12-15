@@ -54,9 +54,18 @@ import {
   saveConfig,
   saveLocalConversations,
   sendStandalone,
+  sendStandaloneAgent,
   sendStandaloneStream,
   streamCompanionChat
 } from './api'
+import type { AgentConfirmRequest } from './agentTools'
+import { parsePresentationSlides } from './agentTools'
+import {
+  phoneControlAvailable,
+  phoneStatus,
+  openPhoneAccessibilitySettings,
+  type PhoneStatus
+} from './phone'
 import { insultBlockMessage, isInsult } from './moderation'
 import { extractFileText, isOfficeFile } from './files'
 import {
@@ -83,6 +92,7 @@ import {
 } from './backgroundSync'
 import {
   buildDocx,
+  buildPresentation,
   buildXlsx,
   createPdf,
   saveBytes,
@@ -399,6 +409,43 @@ export default function App(): React.JSX.Element {
   const [updateBusy, setUpdateBusy] = useState(false)
   const [updateMessage, setUpdateMessage] = useState('')
   const [appVersion, setAppVersion] = useState('—')
+  const [phoneStatusInfo, setPhoneStatusInfo] = useState<PhoneStatus | null>(null)
+  const [confirmRequest, setConfirmRequest] = useState<AgentConfirmRequest | null>(null)
+  const confirmResolverRef = useRef<((allowed: boolean) => void) | null>(null)
+
+  const askConfirm = useCallback((request: AgentConfirmRequest): Promise<boolean> => {
+    return new Promise<boolean>((resolve) => {
+      confirmResolverRef.current?.(false)
+      confirmResolverRef.current = resolve
+      setConfirmRequest(request)
+    })
+  }, [])
+
+  const answerConfirm = (allowed: boolean): void => {
+    const resolve = confirmResolverRef.current
+    confirmResolverRef.current = null
+    setConfirmRequest(null)
+    resolve?.(allowed)
+  }
+
+  const refreshPhoneStatus = useCallback(async (): Promise<void> => {
+    try {
+      setPhoneStatusInfo(await phoneStatus())
+    } catch {
+      setPhoneStatusInfo(null)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (screen === 'settings') void refreshPhoneStatus()
+    const onVisible = (): void => {
+      if (document.visibilityState === 'visible' && screen === 'settings') {
+        void refreshPhoneStatus()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [screen, refreshPhoneStatus])
   const [serverOnline, setServerOnline] = useState(false)
   const [modelSheet, setModelSheet] = useState(false)
   const [templatesOpen, setTemplatesOpen] = useState(false)
@@ -416,7 +463,7 @@ export default function App(): React.JSX.Element {
   const [meetingStatus, setMeetingStatus] = useState('')
   const [meetingNotes, setMeetingNotes] = useState('')
   const [docPrompt, setDocPrompt] = useState('')
-  const [docFormat, setDocFormat] = useState<'docx' | 'xlsx' | 'pdf'>('docx')
+  const [docFormat, setDocFormat] = useState<'docx' | 'xlsx' | 'pdf' | 'pptx'>('docx')
   const [docBusy, setDocBusy] = useState(false)
   const knowledgeInputRef = useRef<HTMLInputElement>(null)
   const [speakingId, setSpeakingId] = useState<string | null>(null)
@@ -1221,7 +1268,9 @@ export default function App(): React.JSX.Element {
       const instruction =
         docFormat === 'xlsx'
           ? 'Верни только таблицу в формате TSV: первая строка — заголовки, разделитель — табуляция. Без пояснений и Markdown-разметки.'
-          : 'Верни только готовый текст документа без пояснений и без Markdown-разметки.'
+          : docFormat === 'pptx'
+            ? 'Верни только слайды: каждый слайд начинается с "## Заголовок", затем 3–6 строк "- пункт". Без пояснений.'
+            : 'Верни только готовый текст документа без пояснений и без Markdown-разметки.'
       const text = await sendStandalone(config, [
         {
           id: makeId(),
@@ -1244,6 +1293,15 @@ export default function App(): React.JSX.Element {
         await (exportAction === 'save' ? saveBytes : shareBytes)(
           `${safe}.xlsx`,
           'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          bytes
+        )
+      } else if (docFormat === 'pptx') {
+        const slides = parsePresentationSlides(text)
+        if (!slides.length) throw new Error('Модель не вернула слайды')
+        const bytes = await buildPresentation(safe, '', slides, 'warm')
+        await (exportAction === 'save' ? saveBytes : shareBytes)(
+          `${safe}.pptx`,
+          'application/vnd.openxmlformats-officedocument.presentationml.presentation',
           bytes
         )
       } else if (docFormat === 'pdf') {
@@ -1487,17 +1545,50 @@ export default function App(): React.JSX.Element {
           setStatus(t.thinking)
         }
         const knowledge = contextParts.join('\n\n')
-        await sendStandaloneStream(
-          sendConfig,
-          [...base.messages, userMessage],
-          (delta) => {
-            answer += delta
-            setStatus('')
-            updateAssistant({ content: answer })
-          },
-          abortRef.current.signal,
-          knowledge
-        )
+        let finalAnswer = ''
+        try {
+          finalAnswer = await sendStandaloneAgent(
+            sendConfig,
+            [...base.messages, userMessage],
+            knowledge,
+            {
+              onDelta: (delta) => {
+                answer += delta
+                setStatus('')
+                updateAssistant({ content: answer })
+              },
+              onStatus: (text) => setStatus(text),
+              confirm: askConfirm
+            },
+            abortRef.current.signal
+          )
+        } catch (agentIssue) {
+          const agentMessage =
+            agentIssue instanceof Error ? agentIssue.message : String(agentIssue)
+          if (
+            answer.trim() ||
+            agentMessage === 'AbortError' ||
+            !/tool|function|unsupported/i.test(agentMessage)
+          ) {
+            throw agentIssue
+          }
+          await sendStandaloneStream(
+            sendConfig,
+            [...base.messages, userMessage],
+            (delta) => {
+              answer += delta
+              setStatus('')
+              updateAssistant({ content: answer })
+            },
+            abortRef.current.signal,
+            knowledge
+          )
+          finalAnswer = answer
+        }
+        if (finalAnswer.trim() && finalAnswer !== answer) {
+          answer = finalAnswer
+          updateAssistant({ content: answer })
+        }
         const saved: Conversation = {
           ...withMessages,
           updatedAt: Date.now(),
@@ -2172,6 +2263,64 @@ export default function App(): React.JSX.Element {
                   onClick={() => void mqttRef.current?.publish(true)}
                 >
                   Отправить
+                </button>
+              </div>
+            </div>
+
+            <div className="field">
+              <label>{config.locale === 'en' ? 'Phone control' : 'Управление телефоном'}</label>
+              <span className="hint">
+                {config.locale === 'en'
+                  ? 'Reads the Android accessibility tree and lets the agent press buttons, fill fields and scroll apps you ask it to control. No screenshots.'
+                  : 'Читает дерево доступности Android и позволяет агенту нажимать кнопки, заполнять поля и прокручивать приложения по вашей просьбе. Без скриншотов.'}
+              </span>
+              {phoneStatusInfo ? (
+                <span className="hint">
+                  {!phoneStatusInfo.supported
+                    ? config.locale === 'en'
+                      ? 'Available in the Android app.'
+                      : 'Доступно в Android-приложении.'
+                    : phoneStatusInfo.enabled
+                      ? config.locale === 'en'
+                        ? '● Accessibility access is enabled.'
+                        : '● Доступ через специальные возможности включён.'
+                      : config.locale === 'en'
+                        ? '○ Accessibility access is off.'
+                        : '○ Доступ через специальные возможности выключен.'}
+                </span>
+              ) : null}
+              <span className="hint">
+                {config.locale === 'en'
+                  ? 'Android 13+: if the Accessibility toggle is greyed out, open App info → ⋮ → Allow restricted settings.'
+                  : 'Android 13+: если переключатель в специальных возможностях серый, откройте «Информация о приложении → ⋮ → Разрешить ограниченные настройки».'}
+              </span>
+              <div className="sync-buttons">
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => void refreshPhoneStatus()}
+                >
+                  <RefreshCw size={15} /> {config.locale === 'en' ? 'Check' : 'Проверить'}
+                </button>
+                <button
+                  type="button"
+                  className="primary compact"
+                  onClick={() => {
+                    if (!phoneControlAvailable()) {
+                      setError(
+                        config.locale === 'en'
+                          ? 'Phone control works in the Android app.'
+                          : 'Управление телефоном работает в Android-приложении.'
+                      )
+                      return
+                    }
+                    void openPhoneAccessibilitySettings().catch((issue) => {
+                      setError(issue instanceof Error ? issue.message : String(issue))
+                    })
+                  }}
+                >
+                  <SlidersHorizontal size={15} />{' '}
+                  {config.locale === 'en' ? 'Android settings' : 'Настройки Android'}
                 </button>
               </div>
             </div>
@@ -3112,14 +3261,20 @@ export default function App(): React.JSX.Element {
               onChange={(event) => setDocPrompt(event.target.value)}
             />
             <div className="sync-buttons">
-              {(['docx', 'xlsx', 'pdf'] as const).map((format) => (
+              {(['docx', 'xlsx', 'pptx', 'pdf'] as const).map((format) => (
                 <button
                   key={format}
                   type="button"
                   className={docFormat === format ? 'primary compact' : 'ghost'}
                   onClick={() => setDocFormat(format)}
                 >
-                  {format === 'docx' ? 'Word' : format === 'xlsx' ? 'Excel' : 'PDF'}
+                  {format === 'docx'
+                    ? 'Word'
+                    : format === 'xlsx'
+                      ? 'Excel'
+                      : format === 'pptx'
+                        ? 'PowerPoint'
+                        : 'PDF'}
                 </button>
               ))}
             </div>
@@ -3312,6 +3467,25 @@ export default function App(): React.JSX.Element {
                 }}
               >
                 {config.locale === 'en' ? 'Save' : 'Сохранить'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {confirmRequest ? (
+        <div className="sheet-backdrop" role="presentation">
+          <div className="model-sheet sync-dialog" onClick={(event) => event.stopPropagation()}>
+            <div className="sheet-head">
+              <strong>{confirmRequest.title}</strong>
+            </div>
+            <p className="sync-lead">{confirmRequest.detail}</p>
+            <div className="sync-buttons">
+              <button type="button" className="ghost" onClick={() => answerConfirm(false)}>
+                {config.locale === 'en' ? 'Deny' : 'Запретить'}
+              </button>
+              <button type="button" className="primary compact" onClick={() => answerConfirm(true)}>
+                {config.locale === 'en' ? 'Allow' : 'Разрешить'}
               </button>
             </div>
           </div>

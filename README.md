@@ -128,7 +128,14 @@ Chat folders, tags, archive state, deletions (tombstones) and attachments (image
 
 ### Android
 
-The `mobile/` app mirrors the desktop feature set for phones: 25 providers with per-provider profiles, model switcher, Qwen device-code sign-in, attachments (images, PDF, DOCX, XLSX, PPTX, text), voice input and TTS, share target, document generation/export, on-device knowledge base, DuckDuckGo search, meeting recorder, PIN/biometric app lock, background sync with MQTT, folders/tags/archive, usage estimate and auto-update with signature verification.
+The `mobile/` app mirrors the desktop feature set for phones: 25 providers with per-provider profiles, model switcher, Qwen device-code sign-in, attachments (images, PDF, DOCX, XLSX, PPTX, text), voice input and TTS, share target, document generation/export, on-device knowledge base, DuckDuckGo search, meeting recorder, PIN/biometric app lock, background sync with MQTT, folders/tags/archive and usage estimates.
+
+Mobile 1.0 adds a **full agent loop** and **phone control**:
+
+- Agent tools for Word, Excel, **PowerPoint**, PDF, web search, local knowledge, current time and URLs.
+- **Android Accessibility-based phone control** (`phone_status`, `phone_open_app`, `phone_snapshot`, `phone_action`): reads the structured accessibility tree instead of screenshots, so text-only models can open Telegram and answer “what chats are in Telegram?”, click, type, scroll, go back/home and open notifications.
+- Per-task confirmation before the agent reads another app or performs an action; Settings shows Accessibility status and opens Android settings.
+- Sync is unchanged: MQTT/cloud/folder with E2E encryption.
 
 It works standalone (direct to provider with your key) or connected to your PC over Wi-Fi, where models, tools, RAG and workspace files stay on the computer.
 
@@ -140,6 +147,7 @@ It works standalone (direct to provider with your key) or connected to your PC o
 - Web tools block localhost and private IP ranges.
 - Insult guard (optional, on by default): there is no local keyword algorithm — the model itself follows a built-in "warn first, block on repeat" skill. On the first direct insult it warns the user; if the user keeps insulting, it calls the `block_chat` tool, which permanently blocks the chat. Criticism of answers is not an insult. Turning the guard off removes the tool and the skill and does not restore existing blocks.
 - MCP secrets in `env` / `headers` are stored in `settings.json` in plain text — only connect servers you trust.
+- Phone control (Android) sends a text accessibility tree of the current screen to the model only after you approve it once for that task; no screenshots are taken. You can disable it by turning off Accessibility for Assistant in Android settings.
 - Legacy `.doc` / `.xls` are not supported; scans need a vision-capable model.
 
 ## Tech stack

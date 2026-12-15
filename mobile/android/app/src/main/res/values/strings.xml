@@ -4,4 +4,5 @@
     <string name="title_activity_main">Assistant</string>
     <string name="package_name">ru.pomoshchnik.assistant</string>
     <string name="custom_url_scheme">ru.pomoshchnik.assistant</string>
+    <string name="accessibility_service_description">Assistant uses the accessibility tree to let the AI agent read the current screen and press buttons, fill fields and scroll apps you ask it to control. No screenshots are taken.</string>
 </resources>

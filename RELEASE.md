@@ -1,12 +1,12 @@
 # Windows release
 
-Версия: **1.5.0**
+Версия: **1.6.0**
 
 ## Что публикуется
 
-- `Assistant-Setup-1.5.0.exe` — установщик (NSIS, per-user).
-- `Assistant-Portable-1.5.0.exe` — portable-версия без установки.
-- `Assistant-Setup-1.5.0.exe.blockmap` — дифференциальное обновление.
+- `Assistant-Setup-1.6.0.exe` — установщик (NSIS, per-user).
+- `Assistant-Portable-1.6.0.exe` — portable-версия без установки.
+- `Assistant-Setup-1.6.0.exe.blockmap` — дифференциальное обновление.
 - `SHA256SUMS.txt` — контрольные суммы.
 - `latest.yml` — автообновление.
 
@@ -29,7 +29,7 @@
 ## Выпуск
 
 ```powershell
-git tag v1.5.0
+git tag v1.6.0
 git push origin main --tags
 ```
 

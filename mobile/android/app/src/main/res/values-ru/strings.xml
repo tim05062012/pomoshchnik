@@ -1,0 +1,4 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="accessibility_service_description">Assistant читает дерево доступности текущего экрана, чтобы ИИ-агент мог нажимать кнопки, заполнять поля и прокручивать приложения по вашей просьбе. Скриншоты не делаются.</string>
+</resources>

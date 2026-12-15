@@ -1,5 +1,11 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core'
 import { streamRequest } from './streamHttp'
+import {
+  mobileTools,
+  runMobileTool,
+  toolLabel,
+  type AgentConfirmRequest
+} from './agentTools'
 
 export type Role = 'user' | 'assistant'
 
@@ -781,6 +787,411 @@ export async function sendStandaloneStream(
   } else {
     await streamOpenAICompatible(config, messages, onDelta, signal, knowledge)
   }
+}
+
+export interface AgentCallbacks {
+  onDelta: (text: string) => void
+  onStatus: (text: string) => void
+  confirm: (request: AgentConfirmRequest) => Promise<boolean>
+}
+
+interface AgentToolCall {
+  id: string
+  name: string
+  arguments: string
+}
+
+interface OpenAiTurn {
+  text: string
+  calls: AgentToolCall[]
+}
+
+interface AnthropicTurn {
+  text: string
+  calls: AgentToolCall[]
+}
+
+function agentSystemPrompt(
+  config: Config,
+  knowledge: string
+): string {
+  const base = promptWithKnowledge(config, knowledge)
+  if (config.locale === 'en') {
+    return `${base}
+
+AGENT MODE (Android):
+- Use the provided tools when the task needs files, search, knowledge, the current time, or another app on this phone.
+- Phone control: call phone_status first if unsure. Then phone_open_app → phone_snapshot. Read only text visible in the accessibility tree; never invent chats, notifications or messages. Use phone_action with node ids. After an action, take a fresh phone_snapshot.
+- If phone control is disabled, tell the user to open Android Settings → Accessibility and enable Assistant. Do not pretend you can see the screen.
+- Create files with create_document, create_spreadsheet, create_presentation or create_pdf. They are saved to Downloads unless the user asks to share. Mention the file name in the final answer.
+- Do not expose internal tool JSON. Give the user a short, useful result.`
+  }
+  return `${base}
+
+РЕЖИМ АГЕНТА (Android):
+- Используй инструменты, когда нужны файлы, поиск, база знаний, текущее время или другое приложение на телефоне.
+- Управление телефоном: если не уверен, сначала phone_status. Затем phone_open_app → phone_snapshot. Читай только текст, видимый в дереве доступности; никогда не выдумывай чаты, уведомления или сообщения. Действуй по id через phone_action. После действия делай новый phone_snapshot.
+- Если управление телефоном выключено, попроси открыть «Настройки Android → Специальные возможности» и включить Assistant. Не делай вид, что видишь экран.
+- Создавай файлы через create_document, create_spreadsheet, create_presentation или create_pdf. Они сохраняются в «Загрузки», если не попросили поделиться. Назови файл в финальном ответе.
+- Не показывай пользователю внутренний JSON инструментов. Дай короткий полезный результат.`
+}
+
+function openAiToolSchemas(): Array<Record<string, unknown>> {
+  return mobileTools.map((tool) => ({
+    type: 'function',
+    function: {
+      name: tool.name,
+      description: tool.description,
+      parameters: tool.parameters
+    }
+  }))
+}
+
+function anthropicToolSchemas(): Array<Record<string, unknown>> {
+  return mobileTools.map((tool) => ({
+    name: tool.name,
+    description: tool.description,
+    input_schema: tool.parameters
+  }))
+}
+
+function parseToolArguments(value: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(value || '{}')
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {}
+  } catch {
+    return {}
+  }
+}
+
+async function streamOpenAiAgentTurn(
+  config: Config,
+  messages: Array<Record<string, unknown>>,
+  allowTools: boolean,
+  onDelta: (text: string) => void,
+  signal: AbortSignal
+): Promise<OpenAiTurn> {
+  const preset = presetById(config.presetId)
+  const base = normalizeUrl(config.baseUrl || preset.baseUrl)
+  let buffer = ''
+  let text = ''
+  const calls: AgentToolCall[] = []
+  const body: Record<string, unknown> = {
+    model: config.model,
+    messages,
+    temperature: config.temperature ?? 0.4,
+    stream: true
+  }
+  if (allowTools) body.tools = openAiToolSchemas()
+  await streamRequest({
+    url: `${base}/chat/completions`,
+    headers: {
+      Authorization: `Bearer ${config.apiKey}`,
+      'Content-Type': 'application/json',
+      ...providerHeaders(config)
+    },
+    body,
+    signal,
+    onChunk: (chunk) => {
+      buffer += chunk
+      buffer = consumeSse(buffer, (payload) => {
+        try {
+          const event = JSON.parse(payload)
+          const choice = event?.choices?.[0]
+          const delta = choice?.delta ?? choice?.message
+          if (!delta) return
+          if (typeof delta.content === 'string' && delta.content) {
+            text += delta.content
+            onDelta(delta.content)
+          }
+          const toolCalls = Array.isArray(delta.tool_calls) ? delta.tool_calls : []
+          for (const part of toolCalls) {
+            const index = Number.isFinite(part?.index) ? Number(part.index) : calls.length
+            if (!calls[index]) {
+              calls[index] = { id: '', name: '', arguments: '' }
+            }
+            const call = calls[index]
+            if (typeof part?.id === 'string' && part.id) call.id = part.id
+            if (typeof part?.function?.name === 'string' && part.function.name) {
+              call.name += part.function.name
+            }
+            if (typeof part?.function?.arguments === 'string') {
+              call.arguments += part.function.arguments
+            }
+          }
+        } catch {
+          // Ignore malformed keepalives.
+        }
+      })
+    }
+  })
+  return {
+    text,
+    calls: calls
+      .filter((call) => call?.name)
+      .map((call, index) => ({
+        ...call,
+        id: call.id || `call_${Date.now()}_${index}`
+      }))
+  }
+}
+
+async function streamAnthropicAgentTurn(
+  config: Config,
+  messages: Array<Record<string, unknown>>,
+  system: string,
+  allowTools: boolean,
+  onDelta: (text: string) => void,
+  signal: AbortSignal
+): Promise<AnthropicTurn> {
+  const base = normalizeUrl(config.baseUrl || 'https://api.anthropic.com/v1')
+  let buffer = ''
+  let text = ''
+  const streamError: { message?: string } = {}
+  const pending = new Map<number, { id: string; name: string; json: string }>()
+  const body: Record<string, unknown> = {
+    model: config.model,
+    max_tokens: 4096,
+    temperature: config.temperature ?? 0.4,
+    system,
+    messages,
+    stream: true
+  }
+  if (allowTools) body.tools = anthropicToolSchemas()
+  await streamRequest({
+    url: `${base}/messages`,
+    headers: {
+      'x-api-key': config.apiKey,
+      'anthropic-version': '2023-06-01',
+      'Content-Type': 'application/json'
+    },
+    body,
+    signal,
+    onChunk: (chunk) => {
+      buffer += chunk
+      buffer = consumeSse(buffer, (payload) => {
+        try {
+          const event = JSON.parse(payload)
+          if (event.type === 'error') {
+            streamError.message = String(event.error?.message ?? 'Claude stream error')
+            return
+          }
+          if (event.type === 'content_block_start') {
+            const block = event.content_block
+            if (block?.type === 'text' && typeof block.text === 'string' && block.text) {
+              text += block.text
+              onDelta(block.text)
+            }
+            if (block?.type === 'tool_use') {
+              pending.set(Number(event.index), {
+                id: String(block.id ?? ''),
+                name: String(block.name ?? ''),
+                json: ''
+              })
+            }
+            return
+          }
+          if (event.type === 'content_block_delta') {
+            const delta = event.delta
+            if (delta?.type === 'text_delta' && typeof delta.text === 'string') {
+              text += delta.text
+              onDelta(delta.text)
+            }
+            if (delta?.type === 'input_json_delta') {
+              const entry = pending.get(Number(event.index))
+              if (entry) entry.json += String(delta.partial_json ?? '')
+            }
+          }
+        } catch {
+          // Ignore malformed keepalives.
+        }
+      })
+    }
+  })
+  if (streamError.message) throw new Error(streamError.message)
+  return {
+    text,
+    calls: [...pending.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([, entry]) => ({
+        id: entry.id || `call_${Date.now()}`,
+        name: entry.name,
+        arguments: entry.json || '{}'
+      }))
+      .filter((call) => call.name)
+  }
+}
+
+async function executeAgentTool(
+  call: AgentToolCall,
+  callbacks: AgentCallbacks,
+  config: Config,
+  confirmPhone: () => Promise<boolean>
+): Promise<string> {
+  const args = parseToolArguments(call.arguments)
+  const label = toolLabel(call.name, args, config.locale)
+  callbacks.onStatus(label)
+  const result = await runMobileTool(call.name, args, {
+    config,
+    locale: config.locale,
+    onStatus: callbacks.onStatus,
+    confirm: callbacks.confirm,
+    confirmPhone
+  })
+  return JSON.stringify({
+    ok: result.ok,
+    result: result.result.slice(0, 30_000),
+    files: result.files
+  })
+}
+
+export async function sendStandaloneAgent(
+  config: Config,
+  messages: ChatMessage[],
+  knowledge: string,
+  callbacks: AgentCallbacks,
+  signal: AbortSignal
+): Promise<string> {
+  if (!config.apiKey.trim()) {
+    throw new Error(
+      config.locale === 'en' ? 'Enter an API key in settings.' : 'Введите API-ключ в настройках.'
+    )
+  }
+  if (!config.model.trim()) {
+    throw new Error(
+      config.locale === 'en' ? 'Choose a model in settings.' : 'Выберите модель в настройках.'
+    )
+  }
+  const system = agentSystemPrompt(config, knowledge)
+  const preset = presetById(config.presetId)
+  let phoneApproved = false
+  const confirmPhone = async (): Promise<boolean> => {
+    if (phoneApproved) return true
+    const allowed = await callbacks.confirm({
+      title:
+        config.locale === 'en' ? 'Allow phone control?' : 'Разрешить управление телефоном?',
+      detail:
+        config.locale === 'en'
+          ? 'Assistant will read the accessibility tree of the screen and press buttons or type text in apps you ask it to control. No screenshots are taken.'
+          : 'Assistant прочитает дерево доступности экрана и сможет нажимать кнопки или вводить текст в приложениях, которыми вы попросили управлять. Скриншоты не делаются.',
+      kind: 'phone'
+    })
+    if (allowed) phoneApproved = true
+    return allowed
+  }
+
+  let finalText = ''
+  let lastToolResult = ''
+  const MAX_STEPS = 8
+
+  if (preset.protocol === 'anthropic') {
+    const providerMessages: Array<Record<string, unknown>> = anthropicMessages(
+      messages,
+      system,
+      config.model
+    )
+    for (let step = 0; step < MAX_STEPS; step++) {
+      if (signal.aborted) throw new Error('AbortError')
+      callbacks.onStatus(
+        step === 0
+          ? config.locale === 'en'
+            ? 'Thinking…'
+            : 'Думаю…'
+          : config.locale === 'en'
+            ? 'Continuing…'
+            : 'Продолжаю…'
+      )
+      const turn = await streamAnthropicAgentTurn(
+        config,
+        providerMessages,
+        system,
+        step < MAX_STEPS - 1,
+        (delta) => {
+          finalText += delta
+          callbacks.onDelta(delta)
+        },
+        signal
+      )
+      if (!turn.calls.length) {
+        return finalText.trim() || lastToolResult || 'No answer.'
+      }
+      const content: Array<Record<string, unknown>> = []
+      if (turn.text) content.push({ type: 'text', text: turn.text })
+      for (const call of turn.calls) {
+        content.push({
+          type: 'tool_use',
+          id: call.id,
+          name: call.name,
+          input: parseToolArguments(call.arguments)
+        })
+      }
+      providerMessages.push({ role: 'assistant', content })
+      const toolResults: Array<Record<string, unknown>> = []
+      for (const call of turn.calls) {
+        const result = await executeAgentTool(call, callbacks, config, confirmPhone)
+        lastToolResult = result
+        toolResults.push({
+          type: 'tool_result',
+          tool_use_id: call.id,
+          content: result
+        })
+      }
+      providerMessages.push({ role: 'user', content: toolResults })
+    }
+    return finalText.trim() || lastToolResult || 'No answer.'
+  }
+
+  const providerMessages: Array<Record<string, unknown>> = openAiMessages(
+    messages,
+    system,
+    config.model
+  )
+  for (let step = 0; step < MAX_STEPS; step++) {
+    if (signal.aborted) throw new Error('AbortError')
+    callbacks.onStatus(
+      step === 0
+        ? config.locale === 'en'
+          ? 'Thinking…'
+          : 'Думаю…'
+        : config.locale === 'en'
+          ? 'Continuing…'
+          : 'Продолжаю…'
+    )
+    const turn = await streamOpenAiAgentTurn(
+      config,
+      providerMessages,
+      step < MAX_STEPS - 1,
+      (delta) => {
+        finalText += delta
+        callbacks.onDelta(delta)
+      },
+      signal
+    )
+    if (!turn.calls.length) {
+      return finalText.trim() || lastToolResult || 'No answer.'
+    }
+    providerMessages.push({
+      role: 'assistant',
+      content: turn.text || null,
+      tool_calls: turn.calls.map((call) => ({
+        id: call.id,
+        type: 'function',
+        function: { name: call.name, arguments: call.arguments || '{}' }
+      }))
+    })
+    for (const call of turn.calls) {
+      const result = await executeAgentTool(call, callbacks, config, confirmPhone)
+      lastToolResult = result
+      providerMessages.push({
+        role: 'tool',
+        tool_call_id: call.id,
+        content: result
+      })
+    }
+  }
+  return finalText.trim() || lastToolResult || 'No answer.'
 }
 
 export async function sendStandalone(

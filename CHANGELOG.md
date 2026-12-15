@@ -2,6 +2,19 @@
 
 All notable changes to Assistant are documented here.
 
+## [1.6.0] — 2026-12-15
+
+**Mobile 1.0 feature milestone** (technical version 1.6.0 so auto-update from 1.5.0 keeps working).
+
+- **Full agent on Android**: the phone now runs the same tool loop as the desktop app instead of a plain chat. Tools: documents, spreadsheets, PowerPoint presentations, PDF, web search, local knowledge base, current date/time, URLs and phone control.
+- **Phone control without screenshots**: a native Android AccessibilityService exposes the current screen as a structured tree of texts, view ids, clickable/editable/scrollable flags. `phone_open_app`, `phone_snapshot` and `phone_action` let the agent open Telegram and read the visible chat list, click, type, scroll, go back/home, open notifications and more. No screenshots are taken.
+- **Telegram-style app questions**: after enabling Accessibility, ask “what chats are in Telegram?” — the agent opens Telegram, reads the visible chat list and answers from real on-screen text. It is instructed never to invent chats or messages.
+- **Presentations on the phone**: `create_presentation` and the document modal generate real `.pptx` decks with a cover, themes, bullets and slide numbers via PptxGenJS.
+- **Files**: Word, Excel, PowerPoint and PDF are saved to Downloads or opened in the Android share sheet.
+- **Phone-control permission UI**: Settings shows Accessibility status, a check button and a shortcut to Android Accessibility settings.
+- Per-task phone-control confirmation: the agent asks once before reading the screen or acting in another app.
+- Sync is unchanged: MQTT / cloud / folder, E2E, chats and settings merge as before.
+
 ## [1.5.0] — 2026-12-15
 
 - **PC control without screenshots**: new `computer_snapshot` and `computer_action` tools use the Windows UI Automation tree — buttons, fields, menus and windows are addressed by element id. This works with text-only models and uses far fewer tokens than screenshot + coordinate clicking.
