@@ -1,6 +1,7 @@
 package ru.pomoshchnik.assistant;
 
 import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.GestureDescription;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -8,9 +9,11 @@ import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.graphics.Path;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
+import android.util.DisplayMetrics;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 
@@ -233,9 +236,55 @@ public class AssistantAccessibilityService extends AccessibilityService {
         return false;
     }
 
+    private boolean swipe(String action) {
+        if (Build.VERSION.SDK_INT < 24) return false;
+        DisplayMetrics metrics = getResources().getDisplayMetrics();
+        float width = metrics.widthPixels;
+        float height = metrics.heightPixels;
+        float startX = width / 2f;
+        float startY = height / 2f;
+        float endX = startX;
+        float endY = startY;
+        switch (action) {
+            case "swipe_up":
+                startY = height * 0.72f;
+                endY = height * 0.28f;
+                break;
+            case "swipe_down":
+                startY = height * 0.28f;
+                endY = height * 0.72f;
+                break;
+            case "swipe_left":
+                startX = width * 0.78f;
+                endX = width * 0.22f;
+                break;
+            case "swipe_right":
+                startX = width * 0.22f;
+                endX = width * 0.78f;
+                break;
+            default:
+                return false;
+        }
+        Path path = new Path();
+        path.moveTo(startX, startY);
+        path.lineTo(endX, endY);
+        GestureDescription.StrokeDescription stroke =
+                new GestureDescription.StrokeDescription(path, 0, 260);
+        GestureDescription gesture = new GestureDescription.Builder()
+                .addStroke(stroke)
+                .build();
+        return dispatchGesture(gesture, null, null);
+    }
+
     public synchronized JSONObject action(String id, String action, String text) throws Exception {
         JSONObject result = new JSONObject();
         String normalized = action == null ? "" : action.trim().toLowerCase();
+        if (normalized.startsWith("swipe_")) {
+            if (!swipe(normalized)) throw new Exception("Swipe gesture was rejected or unsupported on this Android version.");
+            result.put("ok", true);
+            result.put("action", normalized);
+            return result;
+        }
         if (normalized.startsWith("global_")) {
             int global = -1;
             switch (normalized) {

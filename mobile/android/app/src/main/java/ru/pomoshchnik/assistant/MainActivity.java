@@ -17,6 +17,9 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(AppLockPlugin.class);
         registerPlugin(BackgroundSyncPlugin.class);
         registerPlugin(PhoneControlPlugin.class);
+        registerPlugin(LocalSpeechPlugin.class);
+        registerPlugin(DownloadsPlugin.class);
+        registerPlugin(RemindersPlugin.class);
         super.onCreate(savedInstanceState);
         ShareReceiverPlugin.captureIntent(this, getIntent());
     }

@@ -1,6 +1,7 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core'
 import { streamRequest } from './streamHttp'
 import {
+  loadAgentMemory,
   mobileTools,
   runMobileTool,
   toolLabel,
@@ -132,6 +133,7 @@ export interface Config {
   voiceKey: string
   voiceModel: string
   voiceLanguage: string
+  voiceLocal: boolean
   ttsEnabled: boolean
   ttsRate: number
   knowledgeEnabled: boolean
@@ -857,23 +859,37 @@ function agentSystemPrompt(
   knowledge: string
 ): string {
   const base = promptWithKnowledge(config, knowledge)
+  const memory = loadAgentMemory()
+  const memoryNote = memory.length
+    ? config.locale === 'en'
+      ? `\n\nRemembered facts about the user:\n${memory.map((item) => `- ${item}`).join('\n')}\nUse them when relevant; do not invent other facts.`
+      : `\n\nСохранённые факты о пользователе:\n${memory.map((item) => `- ${item}`).join('\n')}\nИспользуй их, когда уместно; не выдумывай другие факты.`
+    : ''
   if (config.locale === 'en') {
-    return `${base}
+    return `${base}${memoryNote}
 
 AGENT MODE (Android):
-- Use the provided tools when the task needs files, search, knowledge, the current time, or another app on this phone.
-- Phone control: call phone_status first if unsure. Then phone_open_app → phone_snapshot. Read only text visible in the accessibility tree; never invent chats, notifications or messages. Use phone_action with node ids. After an action, take a fresh phone_snapshot.
+- Use the provided tools when the task needs files, search, knowledge, the current time, reminders, memory, or another app on this phone.
+- Phone control: call phone_status first if unsure. Then phone_open_app → phone_snapshot. Read only text visible in the accessibility tree; never invent chats, notifications or messages. Use phone_action with node ids, including swipe_up/swipe_down/swipe_left/swipe_right when needed. After an action, take a fresh phone_snapshot.
+- Notifications: phone_notifications reads active notifications after notification access is enabled. Never invent notifications; if access is off, tell the user to enable it in Android Settings → Notification access.
+- System actions (set alarm, calendar event, dial, SMS compose, camera) use phone_system. They open the system app; tell the user what remains to confirm.
+- Files: create_document, create_spreadsheet, create_presentation, create_pdf save to Downloads (or share). list_downloads/open_download/delete_download manage Downloads. delete_download asks confirmation.
+- Reminders: create_reminder schedules a local notification; use minutesFromNow or an ISO date-time in at. list_reminders/cancel_reminder manage them.
+- Long-term memory: when the user asks to remember something or states a durable preference, call remember. Use list_memory/forget_memory when asked. Do not store secrets.
 - If phone control is disabled, tell the user to open Android Settings → Accessibility and enable Assistant. Do not pretend you can see the screen.
-- Create files with create_document, create_spreadsheet, create_presentation or create_pdf. They are saved to Downloads unless the user asks to share. Mention the file name in the final answer.
 - Do not expose internal tool JSON. Give the user a short, useful result.`
   }
-  return `${base}
+  return `${base}${memoryNote}
 
 РЕЖИМ АГЕНТА (Android):
-- Используй инструменты, когда нужны файлы, поиск, база знаний, текущее время или другое приложение на телефоне.
-- Управление телефоном: если не уверен, сначала phone_status. Затем phone_open_app → phone_snapshot. Читай только текст, видимый в дереве доступности; никогда не выдумывай чаты, уведомления или сообщения. Действуй по id через phone_action. После действия делай новый phone_snapshot.
+- Используй инструменты, когда нужны файлы, поиск, база знаний, текущее время, напоминания, память или другое приложение на телефоне.
+- Управление телефоном: если не уверен, сначала phone_status. Затем phone_open_app → phone_snapshot. Читай только текст, видимый в дереве доступности; никогда не выдумывай чаты, уведомления или сообщения. Действуй по id через phone_action, при необходимости используй swipe_up/swipe_down/swipe_left/swipe_right. После действия делай новый phone_snapshot.
+- Уведомления: phone_notifications читает активные уведомления, если включён доступ к уведомлениям. Никогда не выдумывай уведомления; если доступ выключен, попроси включить его в «Настройки Android → Доступ к уведомлениям».
+- Системные действия (будильник, событие календаря, звонок, SMS, камера) — через phone_system. Они открывают системное приложение; скажи пользователю, что осталось подтвердить.
+- Файлы: create_document, create_spreadsheet, create_presentation, create_pdf сохраняют в «Загрузки» (или открывают «Поделиться»). list_downloads/open_download/delete_download управляют «Загрузками». Удаление спрашивает подтверждение.
+- Напоминания: create_reminder создаёт локальное уведомление; используй minutesFromNow или ISO-дату в at. list_reminders/cancel_reminder управляют ими.
+- Долгая память: когда пользователь просит запомнить или сообщает устойчивое предпочтение, вызывай remember. Для просмотра/удаления — list_memory/forget_memory. Не сохраняй секреты.
 - Если управление телефоном выключено, попроси открыть «Настройки Android → Специальные возможности» и включить Assistant. Не делай вид, что видишь экран.
-- Создавай файлы через create_document, create_spreadsheet, create_presentation или create_pdf. Они сохраняются в «Загрузки», если не попросили поделиться. Назови файл в финальном ответе.
 - Не показывай пользователю внутренний JSON инструментов. Дай короткий полезный результат.`
 }
 
@@ -908,7 +924,14 @@ function parseToolArguments(value: string): Record<string, unknown> {
 }
 
 function traceCategory(name: string, locale: 'ru' | 'en'): string {
+  if (name === 'phone_notifications') return locale === 'en' ? 'Notifications' : 'Уведомления'
+  if (name === 'phone_system') return locale === 'en' ? 'System' : 'Система'
   if (name.startsWith('phone_')) return locale === 'en' ? 'Phone' : 'Телефон'
+  if (name.includes('reminder')) return locale === 'en' ? 'Reminders' : 'Напоминания'
+  if (name.includes('download')) return locale === 'en' ? 'Files' : 'Файлы'
+  if (name === 'remember' || name === 'list_memory' || name === 'forget_memory') {
+    return locale === 'en' ? 'Memory' : 'Память'
+  }
   if (name.startsWith('create_')) return locale === 'en' ? 'Files' : 'Файлы'
   if (name === 'web_search') return locale === 'en' ? 'Search' : 'Поиск'
   if (name === 'search_knowledge') return locale === 'en' ? 'Knowledge' : 'Знания'
@@ -1626,6 +1649,7 @@ export function loadConfig(fallbackLocale: 'ru' | 'en'): Config {
         typeof raw?.voiceLanguage === 'string' && raw.voiceLanguage
           ? raw.voiceLanguage
           : 'auto',
+      voiceLocal: raw?.voiceLocal !== false,
       ttsEnabled: raw?.ttsEnabled === true,
       ttsRate:
         typeof raw?.ttsRate === 'number' && raw.ttsRate >= 0.5 && raw.ttsRate <= 2
@@ -1674,6 +1698,7 @@ export function loadConfig(fallbackLocale: 'ru' | 'en'): Config {
       voiceKey: '',
       voiceModel: 'whisper-1',
       voiceLanguage: 'auto',
+      voiceLocal: true,
       ttsEnabled: false,
       ttsRate: 1,
       knowledgeEnabled: false,

@@ -8,6 +8,7 @@ import {
   Download,
   FileSpreadsheet,
   FileText,
+  FolderOpen,
   History,
   LayoutTemplate,
   Link2,
@@ -69,15 +70,21 @@ import {
   phoneControlAvailable,
   phoneStatus,
   openPhoneAccessibilitySettings,
-  type PhoneStatus
+  phoneNotificationStatus,
+  openPhoneNotificationSettings,
+  type PhoneStatus,
+  type NotificationAccessStatus
 } from './phone'
+import { DownloadsScreen } from './DownloadsScreen'
 import { insultBlockMessage, isInsult } from './moderation'
 import { extractFileText, isOfficeFile } from './files'
 import {
   startVoiceRecording,
   stopVoiceRecording,
   transcribeVoice,
-  voiceSupported
+  voiceSupported,
+  startLocalSpeech,
+  type LocalSpeechSession
 } from './voice'
 import { onSpeechDone, speakText, stopSpeaking, ttsSupported } from './tts'
 import { getPendingShare, type SharedPayload } from './share'
@@ -129,7 +136,7 @@ import {
 import { renderMarkdown } from './markdown'
 import { TraceView } from './TraceView'
 
-type Screen = 'chat' | 'settings' | 'chats'
+type Screen = 'chat' | 'settings' | 'chats' | 'files'
 
 const T = {
   ru: {
@@ -416,6 +423,9 @@ export default function App(): React.JSX.Element {
   const [updateMessage, setUpdateMessage] = useState('')
   const [appVersion, setAppVersion] = useState('—')
   const [phoneStatusInfo, setPhoneStatusInfo] = useState<PhoneStatus | null>(null)
+  const [notificationStatusInfo, setNotificationStatusInfo] =
+    useState<NotificationAccessStatus | null>(null)
+  const localVoiceRef = useRef<LocalSpeechSession | null>(null)
   const [confirmRequest, setConfirmRequest] = useState<AgentConfirmRequest | null>(null)
   const confirmResolverRef = useRef<((allowed: boolean) => void) | null>(null)
 
@@ -436,9 +446,15 @@ export default function App(): React.JSX.Element {
 
   const refreshPhoneStatus = useCallback(async (): Promise<void> => {
     try {
-      setPhoneStatusInfo(await phoneStatus())
+      const [phone, notifications] = await Promise.all([
+        phoneStatus().catch(() => null),
+        phoneNotificationStatus().catch(() => null)
+      ])
+      setPhoneStatusInfo(phone)
+      setNotificationStatusInfo(notifications)
     } catch {
       setPhoneStatusInfo(null)
+      setNotificationStatusInfo(null)
     }
   }, [])
 
@@ -1091,6 +1107,61 @@ export default function App(): React.JSX.Element {
       return
     }
     if (voiceBusy) return
+
+    if (config.voiceLocal) {
+      if (!recording) {
+        setVoiceBusy(true)
+        try {
+          const language =
+            config.voiceLanguage === 'ru'
+              ? 'ru-RU'
+              : config.voiceLanguage === 'en'
+                ? 'en-US'
+                : config.locale === 'ru'
+                  ? 'ru-RU'
+                  : 'en-US'
+          const session = await startLocalSpeech(language, {
+            onPartial: (partial) => setStatus(partial),
+            onFinal: (finalText) => {
+              localVoiceRef.current = null
+              setRecording(false)
+              setVoiceBusy(false)
+              setStatus('')
+              const cleaned = finalText.trim()
+              if (cleaned) {
+                setText((previous) => (previous ? `${previous} ${cleaned}` : cleaned))
+              }
+            },
+            onError: (message) => {
+              localVoiceRef.current = null
+              setRecording(false)
+              setVoiceBusy(false)
+              setStatus('')
+              setError(message)
+            }
+          })
+          localVoiceRef.current = session
+          setRecording(true)
+          setVoiceBusy(false)
+          setError('')
+          setStatus(config.locale === 'en' ? 'Listening…' : 'Слушаю…')
+        } catch (issue) {
+          setVoiceBusy(false)
+          setError(issue instanceof Error ? issue.message : String(issue))
+        }
+        return
+      }
+      setRecording(false)
+      setVoiceBusy(true)
+      try {
+        await localVoiceRef.current?.stop()
+      } catch (issue) {
+        setVoiceBusy(false)
+        setError(issue instanceof Error ? issue.message : String(issue))
+      }
+      return
+    }
+
     if (!recording) {
       try {
         await startVoiceRecording()
@@ -2049,7 +2120,11 @@ export default function App(): React.JSX.Element {
               ? t.settings
               : screen === 'chats'
                 ? t.chats
-                : current?.title?.trim() || 'Assistant'}
+                : screen === 'files'
+                  ? config.locale === 'en'
+                    ? 'Files'
+                    : 'Файлы'
+                  : current?.title?.trim() || 'Assistant'}
           </div>
           {screen === 'chat' ? (
             <button type="button" className="model-chip" onClick={openModelSheet}>
@@ -2098,11 +2173,11 @@ export default function App(): React.JSX.Element {
             >
               <MessageSquarePlus size={21} />
             </button>
-          ) : (
+          ) : screen === 'settings' ? (
             <span className={`saved ${settingsSaved ? 'visible' : ''}`}>
               <Check size={15} /> {t.saved}
             </span>
-          )}
+          ) : null}
         </div>
       </header>
 
@@ -2541,6 +2616,56 @@ export default function App(): React.JSX.Element {
             </div>
 
             <div className="field">
+              <label>
+                {config.locale === 'en' ? 'Notification access' : 'Доступ к уведомлениям'}
+              </label>
+              <span className="hint">
+                {config.locale === 'en'
+                  ? 'Lets the agent summarize active notifications and messages on request. You can disable it in Android settings at any time.'
+                  : 'Позволяет агенту по запросу читать активные уведомления и сообщения. Отключить можно в настройках Android в любой момент.'}
+              </span>
+              {notificationStatusInfo ? (
+                <span className="hint">
+                  {notificationStatusInfo.enabled
+                    ? config.locale === 'en'
+                      ? '● Notification access is enabled.'
+                      : '● Доступ к уведомлениям включён.'
+                    : config.locale === 'en'
+                      ? '○ Notification access is off.'
+                      : '○ Доступ к уведомлениям выключен.'}
+                </span>
+              ) : null}
+              <div className="sync-buttons">
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => void refreshPhoneStatus()}
+                >
+                  <RefreshCw size={15} /> {config.locale === 'en' ? 'Check' : 'Проверить'}
+                </button>
+                <button
+                  type="button"
+                  className="primary compact"
+                  onClick={() => {
+                    if (!phoneControlAvailable()) {
+                      setError(
+                        config.locale === 'en'
+                          ? 'Notification access works in the Android app.'
+                          : 'Доступ к уведомлениям работает в Android-приложении.'
+                      )
+                      return
+                    }
+                    void openPhoneNotificationSettings().catch((issue) => {
+                      setError(issue instanceof Error ? issue.message : String(issue))
+                    })
+                  }}
+                >
+                  {config.locale === 'en' ? 'Notification settings' : 'Настройки уведомлений'}
+                </button>
+              </div>
+            </div>
+
+            <div className="field">
               <label>Обновления</label>
               <span className="hint">Версия {appVersion}</span>
               <div className="sync-buttons">
@@ -2801,30 +2926,56 @@ export default function App(): React.JSX.Element {
             </div>
             <div className="field">
               <label>{config.locale === 'en' ? 'Speech to text' : 'Распознавание речи'}</label>
-              <span className="hint">
-                {config.locale === 'en'
-                  ? 'Whisper-compatible API for the microphone button.'
-                  : 'Whisper-совместимый API для кнопки микрофона.'}
-              </span>
-              <input
-                type="url"
-                value={config.voiceUrl}
-                placeholder="https://api.openai.com/v1"
-                onChange={(event) => updateConfig({ voiceUrl: event.target.value })}
-              />
-              <input
-                type="password"
-                value={config.voiceKey}
-                placeholder={config.locale === 'en' ? 'Speech API key' : 'Ключ API речи'}
-                autoComplete="off"
-                onChange={(event) => updateConfig({ voiceKey: event.target.value })}
-              />
-              <input
-                type="text"
-                value={config.voiceModel}
-                placeholder="whisper-1"
-                onChange={(event) => updateConfig({ voiceModel: event.target.value })}
-              />
+              <div className="segmented">
+                <button
+                  type="button"
+                  className={config.voiceLocal ? 'active' : ''}
+                  onClick={() => updateConfig({ voiceLocal: true })}
+                >
+                  {config.locale === 'en' ? 'Local (Android)' : 'Локально (Android)'}
+                </button>
+                <button
+                  type="button"
+                  className={!config.voiceLocal ? 'active' : ''}
+                  onClick={() => updateConfig({ voiceLocal: false })}
+                >
+                  {config.locale === 'en' ? 'Cloud API' : 'Облачный API'}
+                </button>
+              </div>
+              {config.voiceLocal ? (
+                <span className="hint">
+                  {config.locale === 'en'
+                    ? 'Uses Android speech recognition with offline preference. If it asks for network or unavailable language, install the offline language pack or switch to Cloud API.'
+                    : 'Использует системное распознавание Android с приоритетом офлайн. Если просит сеть или язык недоступен — установите офлайн-пакет языка или переключите на «Облачный API».'}
+                </span>
+              ) : (
+                <>
+                  <span className="hint">
+                    {config.locale === 'en'
+                      ? 'Whisper-compatible API for the microphone button.'
+                      : 'Whisper-совместимый API для кнопки микрофона.'}
+                  </span>
+                  <input
+                    type="url"
+                    value={config.voiceUrl}
+                    placeholder="https://api.openai.com/v1"
+                    onChange={(event) => updateConfig({ voiceUrl: event.target.value })}
+                  />
+                  <input
+                    type="password"
+                    value={config.voiceKey}
+                    placeholder={config.locale === 'en' ? 'Speech API key' : 'Ключ API речи'}
+                    autoComplete="off"
+                    onChange={(event) => updateConfig({ voiceKey: event.target.value })}
+                  />
+                  <input
+                    type="text"
+                    value={config.voiceModel}
+                    placeholder="whisper-1"
+                    onChange={(event) => updateConfig({ voiceModel: event.target.value })}
+                  />
+                </>
+              )}
               <select
                 value={config.voiceLanguage}
                 onChange={(event) => updateConfig({ voiceLanguage: event.target.value })}
@@ -3215,6 +3366,8 @@ export default function App(): React.JSX.Element {
         </section>
       ) : null}
 
+      {screen === 'files' ? <DownloadsScreen locale={config.locale} /> : null}
+
       {config.mode === 'companion' && !config.token && screen === 'chat' ? (
         <div className="connect-banner">
           <Plug size={16} />
@@ -3244,6 +3397,16 @@ export default function App(): React.JSX.Element {
             <History size={22} />
           </span>
           <span>{t.chats}</span>
+        </button>
+        <button
+          type="button"
+          className={screen === 'files' ? 'active' : ''}
+          onClick={() => setScreen('files')}
+        >
+          <span className="bottom-nav-icon">
+            <FolderOpen size={22} />
+          </span>
+          <span>{config.locale === 'en' ? 'Files' : 'Файлы'}</span>
         </button>
         <button
           type="button"

@@ -2,6 +2,16 @@
 
 All notable changes to Assistant are documented here.
 
+## [1.6.2] — 2026-12-15
+
+- **Notification access on Android**: new NotificationListenerService + `phone_notifications` agent tool summarize active notifications/messages; Settings shows status and opens Android notification-access settings.
+- **System actions & gestures**: `phone_system` for alarms, calendar events, dialer, SMS compose, camera and system settings; `phone_action` now supports `swipe_up/down/left/right` gestures.
+- **Local voice input on Android**: Android SpeechRecognizer plugin with offline preference, partial results and live dictation; Settings → Speech to text lets you switch between Local (Android) and Cloud API.
+- **Files manager on Android**: new Files tab with Downloads listing, open and delete, plus `list_downloads` / `open_download` / `delete_download` agent tools. File deletion asks for confirmation.
+- **Reminders**: native AlarmManager + notification receiver and `create_reminder` / `list_reminders` / `cancel_reminder` tools. Scheduling asks for confirmation.
+- **Long-term memory**: `remember` / `list_memory` / `forget_memory` tools store durable user preferences and inject them into the system prompt on future chats.
+- Updated system prompt, trace categories and settings UI for all new tools.
+
 ## [1.6.1] — 2026-12-15
 
 - **Android UI redesigned** to a standard Material-style shell: a single top app bar with chat title/model chip and an overflow menu, bottom navigation (Чат · Чаты · Настройки), cards in Settings, a cleaner chat list, an empty state with tonal actions, and a system-following dark theme.

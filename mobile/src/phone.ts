@@ -34,6 +34,20 @@ export interface PhoneStatus {
   listed: boolean
 }
 
+export interface PhoneNotification {
+  packageName: string
+  app: string
+  title: string
+  text: string
+  time: number
+  ongoing: boolean
+}
+
+export interface NotificationAccessStatus {
+  enabled: boolean
+  listed: boolean
+}
+
 interface PhoneControlPlugin {
   status(): Promise<PhoneStatus>
   openSettings(): Promise<void>
@@ -50,6 +64,22 @@ interface PhoneControlPlugin {
     url?: string
   }>
   currentApp(): Promise<{ ok: boolean; packageName?: string; appLabel?: string }>
+  notificationStatus(): Promise<NotificationAccessStatus>
+  openNotificationSettings(): Promise<void>
+  notifications(): Promise<{ notifications: PhoneNotification[] }>
+  system(options: {
+    action: string
+    hour?: number
+    minute?: number
+    label?: string
+    title?: string
+    beginMs?: number
+    endMs?: number
+    location?: string
+    notes?: string
+    number?: string
+    text?: string
+  }): Promise<{ ok: boolean; action: string }>
 }
 
 const NativePhone = registerPlugin<PhoneControlPlugin>('PhoneControl')
@@ -123,6 +153,60 @@ export async function currentPhoneApp(): Promise<{
 }> {
   if (!phoneControlAvailable()) unavailable()
   return NativePhone.currentApp()
+}
+
+export async function phoneNotificationStatus(): Promise<NotificationAccessStatus> {
+  if (!phoneControlAvailable()) return { enabled: false, listed: false }
+  return NativePhone.notificationStatus()
+}
+
+export async function openPhoneNotificationSettings(): Promise<void> {
+  if (!phoneControlAvailable()) unavailable()
+  await NativePhone.openNotificationSettings()
+}
+
+export async function phoneNotifications(): Promise<PhoneNotification[]> {
+  if (!phoneControlAvailable()) unavailable()
+  const result = await NativePhone.notifications()
+  return Array.isArray(result.notifications) ? result.notifications : []
+}
+
+export async function phoneSystemAction(options: {
+  action: string
+  hour?: number
+  minute?: number
+  label?: string
+  title?: string
+  beginMs?: number
+  endMs?: number
+  location?: string
+  notes?: string
+  number?: string
+  text?: string
+}): Promise<{ ok: boolean; action: string }> {
+  if (!phoneControlAvailable()) unavailable()
+  return NativePhone.system(options)
+}
+
+export function formatPhoneNotifications(
+  notifications: PhoneNotification[],
+  locale: 'ru' | 'en'
+): string {
+  if (!notifications.length) {
+    return locale === 'en' ? 'There are no active notifications.' : 'Активных уведомлений нет.'
+  }
+  return notifications
+    .slice(0, 40)
+    .map((item) => {
+      const time = new Date(item.time).toLocaleTimeString(locale === 'en' ? 'en-US' : 'ru-RU', {
+        hour: '2-digit',
+        minute: '2-digit'
+      })
+      const title = item.title || item.app
+      const body = item.text ? `: ${item.text.replace(/\s+/g, ' ').slice(0, 240)}` : ''
+      return `- [${item.app}] ${time}${item.ongoing ? ' (ongoing)' : ''} — ${title}${body}`
+    })
+    .join('\n')
 }
 
 export function formatPhoneSnapshot(snapshot: PhoneSnapshot): string {
