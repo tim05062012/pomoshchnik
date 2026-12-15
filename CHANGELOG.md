@@ -2,6 +2,13 @@
 
 All notable changes to Assistant are documented here.
 
+## [1.3.3] — 2026-12-15
+
+- **Presentation slide size fix**: decks switched to the wide 13.333×7.5 layout that matches the design coordinates; content no longer renders larger than the slide.
+- **Speech recognition fixed**: dedicated Whisper-compatible STT endpoint and key in Settings; falls back to an active or saved OpenAI/Groq/Mistral/AI Tunnel/provod profile with an API key, and uses the correct `/audio/transcriptions` URL and file type.
+- **Context compression setting**: Settings → Behavior lets you choose between the current “trim old messages” behavior and model-based summarization of older history before it is dropped.
+- **Voice settings** are stored encrypted and kept local during sync.
+
 ## [1.3.2] — 2026-12-15
 
 - **Presentations layout fixes**: accurate text measurement for Russian/English, vertically centered rows, cards and stats, no overflowing titles/descriptions, capped card heights and improved single-row grids.

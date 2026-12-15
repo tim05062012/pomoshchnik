@@ -575,6 +575,39 @@ export function SettingsModal({
                   </span>
                 </label>
                 <label className="field">
+                  <span className="field-label">{t('STT API (необязательно)')}</span>
+                  <input
+                    type="text"
+                    value={voice.baseUrl}
+                    placeholder="https://api.groq.com/openai/v1"
+                    spellCheck={false}
+                    onChange={(event) =>
+                      setVoice({ ...voice, baseUrl: event.target.value })
+                    }
+                  />
+                  <span className="field-hint">
+                    {t(
+                      'Whisper-совместимый API для распознавания речи. Если пусто, используется активный провайдер OpenAI/Groq/Mistral или их сохранённый профиль.'
+                    )}
+                  </span>
+                </label>
+                <label className="field">
+                  <span className="field-label">{t('Ключ STT API (необязательно)')}</span>
+                  <input
+                    type="password"
+                    value={voice.apiKey}
+                    spellCheck={false}
+                    autoComplete="off"
+                    placeholder={t('Ключ отдельного STT API')}
+                    onChange={(event) =>
+                      setVoice({ ...voice, apiKey: event.target.value })
+                    }
+                  />
+                  <span className="field-hint">
+                    {t('Ключ хранится зашифрованным на этом компьютере.')}
+                  </span>
+                </label>
+                <label className="field">
                   <span className="field-label">{t('Язык распознавания')}</span>
                   <select
                     value={voice.language}
@@ -814,6 +847,26 @@ export function SettingsModal({
                     'Блокировка необратима. Единственный способ — заранее выключить защиту, тогда помощник не сможет блокировать чаты.'
                   )}
                 </div>
+                <label className="field">
+                  <span className="field-label">{t('Сжатие контекста')}</span>
+                  <select
+                    value={chat.contextStrategy ?? 'trim'}
+                    onChange={(event) =>
+                      setChat({
+                        ...chat,
+                        contextStrategy: event.target.value as ChatSettings['contextStrategy']
+                      })
+                    }
+                  >
+                    <option value="trim">{t('Обрезать старые сообщения (как сейчас)')}</option>
+                    <option value="summary">{t('Суммаризировать старые сообщения')}</option>
+                  </select>
+                  <span className="field-hint">
+                    {t(
+                      'Что делать, когда история перестаёт помещаться в контекст: отбрасывать старые сообщения или сначала сжимать их в краткое резюме.'
+                    )}
+                  </span>
+                </label>
                 <div className="field">
                   <span className="field-label">{t('Терминал')}</span>
                   <div className="segmented">

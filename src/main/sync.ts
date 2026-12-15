@@ -66,7 +66,8 @@ export function localPrefs(settings: AppSettings): SyncPrefs {
     ui: settings.ui,
     knowledge: settings.knowledge,
     chat: settings.chat,
-    voice: settings.voice
+    // STT endpoint and key stay local to each device.
+    voice: { ...settings.voice, baseUrl: '', apiKey: '' }
   }
 }
 
@@ -389,7 +390,7 @@ async function syncCloud(): Promise<void> {
         ui: prefs.ui,
         knowledge: prefs.knowledge,
         chat: prefs.chat,
-        voice: prefs.voice,
+        voice: { ...prefs.voice, baseUrl: settings.voice.baseUrl, apiKey: settings.voice.apiKey },
         sync: {
           ...settings.sync,
           lastVersion: saved.version,
@@ -482,7 +483,7 @@ export async function syncNow(): Promise<SyncStatus> {
       ui: prefs.ui,
       knowledge: prefs.knowledge,
       chat: prefs.chat,
-      voice: prefs.voice,
+      voice: { ...prefs.voice, baseUrl: settings.voice.baseUrl, apiKey: settings.voice.apiKey },
       sync: {
         ...settings.sync,
         lastSyncAt: updatedAt,

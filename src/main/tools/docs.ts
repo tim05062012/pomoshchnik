@@ -1481,7 +1481,7 @@ export async function buildPptx(
     : pickPptxTheme(title)
   const palette = PALETTES[themeId]
   const pptx = new PptxGenJS()
-  pptx.layout = 'LAYOUT_16x9'
+  pptx.layout = 'LAYOUT_WIDE'
   pptx.author = translate(locale, 'Помощник')
   pptx.company = translate(locale, 'Помощник')
   pptx.title = title

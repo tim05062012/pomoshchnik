@@ -1,5 +1,5 @@
 import type OpenAI from 'openai'
-import { randomUUID } from 'node:crypto'
+import { randomUUID, createHash } from 'node:crypto'
 import fs from 'node:fs'
 import { isInside } from '../paths'
 import { conversationAttachmentsDir } from '../paths'
@@ -40,6 +40,7 @@ import type {
   AgentEvent,
   AttachmentRef,
   ChatMessage,
+  ProviderSettings,
   SendMessagePayload,
   SendMessageResult,
   ToolCallView
@@ -65,6 +66,107 @@ const builtinTools = new Map<string, ToolDefinition>(
 )
 
 const activeRuns = new Map<string, AbortController>()
+const historySummaryCache = new Map<string, string>()
+
+function messageCost(message: ChatMessage): number {
+  return (
+    estimateTokens(message.content) +
+    (message.attachments ?? []).reduce(
+      (sum, attachment) => sum + estimateTokens(attachment.extractedText ?? ''),
+      0
+    )
+  )
+}
+
+function selectHistory(
+  messages: ChatMessage[],
+  budgetTokens: number
+): { selected: ChatMessage[]; omitted: ChatMessage[]; trimmed: boolean } {
+  const selected: ChatMessage[] = []
+  let used = 0
+  let trimmed = false
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]
+    if (message.role === 'assistant' && !message.content.trim()) continue
+    const cost = messageCost(message)
+    if (selected.length >= 2 && used + cost > budgetTokens) {
+      trimmed = true
+      break
+    }
+    selected.unshift(message)
+    used += cost
+  }
+  const firstSelectedIndex = selected.length
+    ? messages.findIndex((message) => message.id === selected[0].id)
+    : messages.length
+  const omitted = messages
+    .slice(0, Math.max(0, firstSelectedIndex))
+    .filter(
+      (message) =>
+        message.content.trim() ||
+        (message.attachments ?? []).some((attachment) => attachment.extractedText?.trim())
+    )
+  return { selected, omitted, trimmed }
+}
+
+async function summarizeOmittedHistory(
+  client: OpenAI,
+  provider: ProviderSettings,
+  omitted: ChatMessage[],
+  locale: 'ru' | 'en',
+  signal: AbortSignal
+): Promise<string> {
+  const transcript = omitted
+    .slice(-40)
+    .map((message) => {
+      const role = message.role === 'user' ? (locale === 'en' ? 'User' : 'Пользователь') : locale === 'en' ? 'Assistant' : 'Ассистент'
+      return `${role}: ${message.content.trim().slice(0, 1200)}`
+    })
+    .filter((line) => !line.endsWith(': '))
+    .join('\n\n')
+    .slice(-14_000)
+  if (!transcript.trim()) return ''
+
+  const cacheKey = createHash('sha1')
+    .update(`${provider.presetId}|${provider.model}|${omitted.map((message) => message.id).join(',')}`)
+    .digest('hex')
+  const cached = historySummaryCache.get(cacheKey)
+  if (cached) return cached
+
+  const instruction =
+    locale === 'en'
+      ? 'You compress older chat history for another model. Keep important facts, names, numbers, dates, links, decisions, user preferences and unfinished tasks. Do not invent anything. Write a compact summary up to 300 words.'
+      : 'Ты сжимаешь старую историю диалога для другой модели. Сохрани важные факты, имена, числа, даты, ссылки, решения, предпочтения пользователя и незавершённые задачи. Ничего не выдумывай. Напиши компактное резюме до 300 слов.'
+
+  const stream = await createStream(
+    client,
+    {
+      model: provider.model,
+      messages: [
+        { role: 'system', content: instruction },
+        { role: 'user', content: transcript }
+      ],
+      temperature: 0.2,
+      stream: true
+    },
+    signal
+  )
+  let summary = ''
+  for await (const chunk of stream) {
+    if (signal.aborted) throw new Error('__aborted__')
+    const delta = chunk?.choices?.[0]?.delta
+    if (typeof delta?.content === 'string' && delta.content) summary += delta.content
+  }
+  summary = summary.trim()
+  if (summary) {
+    historySummaryCache.set(cacheKey, summary)
+    if (historySummaryCache.size > 40) {
+      const oldest = historySummaryCache.keys().next().value
+      if (oldest) historySummaryCache.delete(oldest)
+    }
+  }
+  return summary
+}
 
 function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -242,30 +344,13 @@ export function fitMessages(
 async function buildHistory(
   messages: ChatMessage[],
   currentUserMessageId: string,
-  budgetTokens: number
+  budgetTokens: number,
+  options: { trimNotice?: boolean } = {}
 ): Promise<Array<Record<string, unknown>>> {
-  const selected: ChatMessage[] = []
-  let used = 0
-  let trimmed = false
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const message = messages[i]
-    if (message.role === 'assistant' && !message.content.trim()) continue
-    const cost =
-      estimateTokens(message.content) +
-      (message.attachments ?? []).reduce(
-        (sum, attachment) => sum + estimateTokens(attachment.extractedText ?? ''),
-        0
-      )
-    if (selected.length >= 2 && used + cost > budgetTokens) {
-      trimmed = true
-      break
-    }
-    selected.unshift(message)
-    used += cost
-  }
+  const { selected, trimmed } = selectHistory(messages, budgetTokens)
 
   const result: Array<Record<string, unknown>> = []
-  if (trimmed) {
+  if (trimmed && options.trimNotice !== false) {
     result.push({
       role: 'system',
       content:
@@ -610,13 +695,49 @@ async function runAgent(
       2500,
       inputBudget - estimateTokens(systemPromptText) - estimateTokens(ragText) - 600
     )
+    let historyMessages = conversation.messages
+    let summaryText = ''
+    if (settings.chat.contextStrategy === 'summary') {
+      const split = selectHistory(conversation.messages, Math.max(1800, historyBudget - 650))
+      if (split.omitted.length) {
+        emit({ type: 'status', text: translate(locale, 'Сжимаю историю…') })
+        try {
+          summaryText = await summarizeOmittedHistory(
+            client,
+            provider,
+            split.omitted,
+            locale,
+            signal
+          )
+          if (summaryText) historyMessages = split.selected
+        } catch (error) {
+          if (signal.aborted) throw error
+          // Summary is best-effort; fall back to the normal trim behavior.
+          summaryText = ''
+        }
+      }
+    }
+    const history = await buildHistory(historyMessages, userMessage.id, historyBudget, {
+      trimNotice: settings.chat.contextStrategy !== 'summary' || !summaryText
+    })
     const messages: Array<Record<string, unknown>> = [
       {
         role: 'system',
         content: systemPromptText
       },
       ...(ragText ? [{ role: 'system', content: ragText }] : []),
-      ...(await buildHistory(conversation.messages, userMessage.id, historyBudget))
+      ...(summaryText
+        ? [
+            {
+              role: 'system',
+              content:
+                locale === 'en'
+                  ? `[Summary of the earlier conversation]\n${summaryText}`
+                  : `[Краткое содержание предыдущей беседы]\n${summaryText}`
+            }
+          ]
+        : []),
+      ...history
     ]
 
     if (research && text.trim()) {

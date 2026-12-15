@@ -202,38 +202,165 @@ export async function captureScreen(
   }
 }
 
+interface SpeechTarget {
+  baseUrl: string
+  apiKey: string
+  model: string
+}
+
+function speechEndpoint(baseUrl: string): string {
+  const base = baseUrl.trim().replace(/\/+$/, '')
+  return /\/v\d+(?:\.\d+)?$/.test(base)
+    ? `${base}/audio/transcriptions`
+    : `${base}/v1/audio/transcriptions`
+}
+
+function speechModelFor(baseUrl: string, presetId: string, configured: string): string {
+  const explicit = configured.trim()
+  if (explicit) return explicit
+  if (presetId === 'groq' || /groq\.com/i.test(baseUrl)) return 'whisper-large-v3-turbo'
+  return 'whisper-1'
+}
+
+function isSpeechBase(baseUrl: string, presetId: string): boolean {
+  if (['openai', 'groq', 'mistral', 'provod', 'aitunnel'].includes(presetId)) return true
+  try {
+    const host = new URL(baseUrl).hostname.toLowerCase()
+    return [
+      'api.openai.com',
+      'api.groq.com',
+      'api.mistral.ai',
+      'api.provod.ai',
+      'api.aitunnel.ru',
+      'ru-api.aitunnel.ru'
+    ].includes(host)
+  } catch {
+    return false
+  }
+}
+
+function pickSpeechTarget(): { target?: SpeechTarget; error?: string } {
+  const settings = getSettings()
+  const locale = settings.ui.locale
+  const voice = settings.voice
+  const active = settings.provider
+  const profiles = settings.providerProfiles
+  const sttPresets = new Set(['openai', 'groq', 'mistral'])
+  const explicitBase = voice.baseUrl.trim()
+
+  if (explicitBase) {
+    const sameAsActive =
+      active.baseUrl.trim().replace(/\/+$/, '') === explicitBase.replace(/\/+$/, '')
+    const key =
+      voice.apiKey.trim() ||
+      (sameAsActive
+        ? active.authMethod === 'oauth'
+          ? active.oauth?.accessToken ?? ''
+          : active.apiKey
+        : '')
+    return {
+      target: {
+        baseUrl: explicitBase,
+        apiKey: key,
+        model: speechModelFor(explicitBase, active.presetId, voice.transcriptionModel)
+      }
+    }
+  }
+
+  if (
+    active.authMethod !== 'oauth' &&
+    active.apiKey.trim() &&
+    isSpeechBase(active.baseUrl, active.presetId)
+  ) {
+    return {
+      target: {
+        baseUrl: active.baseUrl,
+        apiKey: active.apiKey,
+        model: speechModelFor(active.baseUrl, active.presetId, voice.transcriptionModel)
+      }
+    }
+  }
+
+  for (const presetId of ['openai', 'groq', 'mistral'] as const) {
+    const profile = profiles[presetId]
+    if (!profile?.apiKey.trim()) continue
+    return {
+      target: {
+        baseUrl: profile.baseUrl,
+        apiKey: profile.apiKey,
+        model: speechModelFor(profile.baseUrl, presetId, voice.transcriptionModel)
+      }
+    }
+  }
+
+  for (const profile of Object.values(profiles)) {
+    if (!profile?.apiKey.trim() || !isSpeechBase(profile.baseUrl, profile.presetId)) continue
+    return {
+      target: {
+        baseUrl: profile.baseUrl,
+        apiKey: profile.apiKey,
+        model: speechModelFor(profile.baseUrl, profile.presetId, voice.transcriptionModel)
+      }
+    }
+  }
+
+  if (sttPresets.has(active.presetId) && active.oauth?.accessToken) {
+    return {
+      target: {
+        baseUrl: active.baseUrl,
+        apiKey: active.oauth.accessToken,
+        model: speechModelFor(active.baseUrl, active.presetId, voice.transcriptionModel)
+      }
+    }
+  }
+
+  return {
+    error: translate(
+      locale,
+      'Распознавание речи не настроено: выберите активного провайдера OpenAI/Groq/Mistral с API-ключом или укажите отдельный Whisper-совместимый API в настройках.'
+    )
+  }
+}
+
 export async function transcribeAudio(
   data: Uint8Array,
   mime: string,
   language: 'auto' | 'ru' | 'en'
 ): Promise<TranscriptionResult> {
   try {
+    const selected = pickSpeechTarget()
+    if (!selected.target) return { ok: false, error: selected.error }
+    const target = selected.target
     const settings = getSettings()
-    const provider = settings.provider
-    const preset = provider.presetId
-    const model =
-      settings.voice.transcriptionModel.trim() ||
-      (preset === 'groq' ? 'whisper-large-v3-turbo' : 'whisper-1')
-    const base = provider.baseUrl.trim().replace(/\/+$/, '')
-    if (!base) return { ok: false, error: 'Не настроен адрес API' }
+    const locale = settings.ui.locale
+
+    if (!target.baseUrl) {
+      return {
+        ok: false,
+        error: translate(locale, 'Не настроен адрес API для распознавания речи.')
+      }
+    }
 
     const form = new FormData()
     const audioBuffer = data.buffer.slice(
       data.byteOffset,
       data.byteOffset + data.byteLength
     ) as ArrayBuffer
-    form.append('file', new Blob([audioBuffer], { type: mime || 'audio/webm' }), 'audio.webm')
-    form.append('model', model)
+    const extension = mime.includes('ogg')
+      ? '.ogg'
+      : mime.includes('wav')
+        ? '.wav'
+        : mime.includes('mp4') || mime.includes('m4a')
+          ? '.m4a'
+          : '.webm'
+    form.append('file', new Blob([audioBuffer], { type: mime || 'audio/webm' }), `audio${extension}`)
+    form.append('model', target.model)
     if (language !== 'auto') form.append('language', language)
 
     const headers: Record<string, string> = {}
-    if (provider.apiKey) headers.Authorization = `Bearer ${provider.apiKey}`
-    if (preset === 'openrouter') {
-      headers['HTTP-Referer'] = 'https://pomoshchnik.app'
-      headers['X-Title'] = 'Pomoshchnik'
-    }
+    if (target.apiKey) headers.Authorization = `Bearer ${target.apiKey}`
 
-    const response = await fetch(`${base}/audio/transcriptions`, {
+    const response = await fetch(speechEndpoint(target.baseUrl), {
       method: 'POST',
       headers,
       body: form,

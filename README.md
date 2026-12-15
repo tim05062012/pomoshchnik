@@ -65,6 +65,7 @@ The Windows installer is currently unsigned, so SmartScreen may warn about an un
 - Stop generation, regenerate, edit the last message, export a chat to Word or PDF.
 - Quick model switcher from the header: search across every provider you've configured.
 - Automatic context-window detection with visible token usage and accurate history trimming.
+- **Context compression** — choose in Settings → Behavior: trim old messages as before, or summarize older history with the model before it is dropped; summaries are cached and inserted instead of the omitted messages.
 - Per-provider profiles: key, tokens and model are remembered separately.
 
 ### Documents & files
@@ -111,7 +112,7 @@ Connect any Model Context Protocol server over stdio, HTTP or SSE. Tools become 
 
 ### Voice & meetings
 
-- Microphone input with Whisper-compatible transcription and read-aloud with Windows voices.
+- Microphone input with Whisper-compatible transcription and read-aloud with Windows voices. You can set a dedicated STT endpoint and key; otherwise an OpenAI/Groq/Mistral/AI Tunnel/provod profile with an API key is used.
 - Meeting recorder: system audio + microphone, transcript, decisions and action items saved to `Meetings/*.md`. Audio is not stored.
 
 ### Sync across devices

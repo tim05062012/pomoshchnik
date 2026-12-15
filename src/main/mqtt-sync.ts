@@ -348,7 +348,7 @@ function applyPayload(payload: SyncPayload, replace: boolean): void {
     ui: payload.prefs.ui,
     knowledge: payload.prefs.knowledge,
     chat: payload.prefs.chat,
-    voice: payload.prefs.voice,
+    voice: { ...payload.prefs.voice, baseUrl: settings.voice.baseUrl, apiKey: settings.voice.apiKey },
     sync: {
       ...settings.sync,
       deletedChats: deleted,

@@ -666,6 +666,23 @@ const EN: Record<string, string> = {
   'Устройства нашли друг друга': 'Devices found each other',
   'Поиск модели…': 'Search models…',
   'Терминал': 'Terminal',
+  'STT API (необязательно)': 'STT API (optional)',
+  'Whisper-совместимый API для распознавания речи. Если пусто, используется активный провайдер OpenAI/Groq/Mistral или их сохранённый профиль.':
+    'Whisper-compatible API for speech recognition. When empty, the active OpenAI/Groq/Mistral provider or its saved profile is used.',
+  'Ключ STT API (необязательно)': 'STT API key (optional)',
+  'Ключ отдельного STT API': 'Separate STT API key',
+  'Ключ хранится зашифрованным на этом компьютере.':
+    'The key is stored encrypted on this computer.',
+  'Сжатие контекста': 'Context compression',
+  'Обрезать старые сообщения (как сейчас)': 'Trim old messages (current behavior)',
+  'Суммаризировать старые сообщения': 'Summarize old messages',
+  'Что делать, когда история перестаёт помещаться в контекст: отбрасывать старые сообщения или сначала сжимать их в краткое резюме.':
+    'What to do when history no longer fits the context: drop old messages or first compress them into a short summary.',
+  'Сжимаю историю…': 'Compressing history…',
+  'Распознавание речи не настроено: выберите активного провайдера OpenAI/Groq/Mistral с API-ключом или укажите отдельный Whisper-совместимый API в настройках.':
+    'Speech recognition is not configured: choose an active OpenAI/Groq/Mistral provider with an API key or set a dedicated Whisper-compatible API in Settings.',
+  'Не настроен адрес API для распознавания речи.':
+    'The speech recognition API URL is not configured.',
   'Запустить мастер настройки': 'Open setup wizard',
   'Пополнить баланс / тарифы': 'Top up / pricing',
   'Folder ID (каталог Yandex Cloud)': 'Folder ID (Yandex Cloud catalog)',

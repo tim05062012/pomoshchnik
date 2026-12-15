@@ -50,6 +50,12 @@ async function main() {
   const file = result.files?.[0]?.path
   assert(file && fs.existsSync(file), 'pptx file missing')
   const zip = await JSZip.loadAsync(fs.readFileSync(file))
+  const presentationXml = await zip.file('ppt/presentation.xml')!.async('string')
+  const slideSize = /<p:sldSz cx="(\d+)" cy="(\d+)"/.exec(presentationXml)
+  assert(
+    slideSize && Number(slideSize[1]) >= 12_000_000 && Number(slideSize[2]) >= 6_800_000,
+    `unexpected slide size: ${slideSize?.[0] ?? 'missing'}`
+  )
   const slides = Object.keys(zip.files).filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name))
   assert(slides.length === 5, `expected 5 slides, got ${slides.length}`)
   const xml = await zip.file('ppt/slides/slide2.xml')!.async('string')

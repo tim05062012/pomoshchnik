@@ -36,7 +36,9 @@ const DEFAULT_SETTINGS: AppSettings = {
   plugins: [],
   voice: {
     transcriptionModel: '',
-    language: 'auto'
+    language: 'auto',
+    baseUrl: '',
+    apiKey: ''
   },
   knowledge: {
     enabled: true,
@@ -49,7 +51,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   },
   chat: {
     insultGuard: true,
-    blockMinutes: 10
+    blockMinutes: 10,
+    contextStrategy: 'trim'
   },
   terminal: {
     enabled: true,
@@ -259,7 +262,9 @@ function normalizeVoice(raw: unknown): VoiceSettings {
     transcriptionModel:
       typeof voice.transcriptionModel === 'string' ? voice.transcriptionModel : '',
     language:
-      voice.language === 'ru' || voice.language === 'en' ? voice.language : 'auto'
+      voice.language === 'ru' || voice.language === 'en' ? voice.language : 'auto',
+    baseUrl: typeof voice.baseUrl === 'string' ? voice.baseUrl.trim() : '',
+    apiKey: typeof voice.apiKey === 'string' ? voice.apiKey : ''
   }
 }
 
@@ -284,7 +289,8 @@ function normalizeChat(raw: unknown): ChatSettings {
       value.blockMinutes >= 1 &&
       value.blockMinutes <= 240
         ? Math.round(value.blockMinutes)
-        : DEFAULT_SETTINGS.chat.blockMinutes
+        : DEFAULT_SETTINGS.chat.blockMinutes,
+    contextStrategy: value.contextStrategy === 'summary' ? 'summary' : 'trim'
   }
 }
 
@@ -436,6 +442,10 @@ export function getSettings(force = false): AppSettings {
     tavilyKey: decryptSecret(settings.search.tavilyKey),
     braveKey: decryptSecret(settings.search.braveKey)
   }
+  settings.voice = {
+    ...settings.voice,
+    apiKey: decryptSecret(settings.voice.apiKey)
+  }
   if (!settings.workspace) {
     settings.workspace = defaultWorkspace()
     ensureDir(settings.workspace)
@@ -465,6 +475,10 @@ export function saveSettings(patch: Partial<AppSettings>): AppSettings {
       ...next.search,
       tavilyKey: encryptSecret(next.search.tavilyKey),
       braveKey: encryptSecret(next.search.braveKey)
+    },
+    voice: {
+      ...next.voice,
+      apiKey: encryptSecret(next.voice.apiKey)
     },
     sync: {
       ...next.sync,

@@ -197,6 +197,10 @@ export interface PluginState {
 export interface VoiceSettings {
   transcriptionModel: string
   language: 'auto' | 'ru' | 'en'
+  /** Optional dedicated Whisper-compatible endpoint (base URL). */
+  baseUrl: string
+  /** Optional API key for the dedicated speech endpoint. */
+  apiKey: string
 }
 
 export interface KnowledgeSettings {
@@ -228,6 +232,8 @@ export interface KnowledgeStatus {
 export interface ChatSettings {
   insultGuard: boolean
   blockMinutes: number
+  /** What to do when the chat history no longer fits the model context window. */
+  contextStrategy: 'trim' | 'summary'
 }
 
 export interface SyncSettings {
