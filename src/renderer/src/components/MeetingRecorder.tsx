@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Check, Copy, FolderOpen, Loader2, Mic, Square, X } from 'lucide-react'
 import { useI18n } from '../i18n'
 import { errorText } from '../utils'
+import { blobToWav } from '../audio'
 
 interface Props {
   onClose: () => void
@@ -68,8 +69,8 @@ export function MeetingRecorder({ onClose, notify }: Props): React.JSX.Element {
     setError('')
     try {
       const result = await window.api.transcribeMeeting(
-        await blob.arrayBuffer(),
-        blob.type || 'audio/webm',
+        await blobToWav(blob),
+        'audio/wav',
         'auto'
       )
       if (!result.ok || !result.text) {

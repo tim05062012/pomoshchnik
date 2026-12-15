@@ -516,6 +516,38 @@ button {
   transition: width 0.3s ease;
 }
 
+.voice-model-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.voice-model-status.ready {
+  color: #2f855a;
+  font-weight: 600;
+}
+
+.voice-progress {
+  max-width: 280px;
+  color: var(--accent);
+}
+
+.voice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.voice-actions .link-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
 .chat-scroll {
   flex: 1;
   overflow-y: auto;

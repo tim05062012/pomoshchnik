@@ -112,7 +112,7 @@ Connect any Model Context Protocol server over stdio, HTTP or SSE. Tools become 
 
 ### Voice & meetings
 
-- Microphone input with Whisper-compatible transcription and read-aloud with Windows voices. You can set a dedicated STT endpoint and key; otherwise an OpenAI/Groq/Mistral/AI Tunnel/provod profile with an API key is used.
+- Microphone input with local Whisper transcription by default (whisper.cpp on your PC, audio stays on-device; download the tiny/base/small model once in Settings → Internet → Voice input). Whisper-compatible cloud STT remains available as an optional mode, plus read-aloud with Windows voices.
 - Meeting recorder: system audio + microphone, transcript, decisions and action items saved to `Meetings/*.md`. Audio is not stored.
 
 ### Sync across devices

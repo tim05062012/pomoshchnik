@@ -20,6 +20,7 @@ import { fileKindOf, resolveSafePath } from './tools/paths'
 import { isInside } from './paths'
 import type { AttachmentRef, FileEntry, FilePreview, TranscriptionResult } from '../shared/types'
 import { translate } from '../shared/i18n'
+import { transcribeLocalAudio } from './local-speech'
 
 const MAX_PREVIEW_TEXT = 80_000
 
@@ -339,6 +340,16 @@ export async function transcribeAudio(
   language: 'auto' | 'ru' | 'en'
 ): Promise<TranscriptionResult> {
   try {
+    const initial = getSettings()
+    if (initial.voice.engine !== 'cloud') {
+      return transcribeLocalAudio(
+        data,
+        mime,
+        language,
+        initial.voice.localModel ?? 'base',
+        initial.ui.locale
+      )
+    }
     const selected = pickSpeechTarget()
     if (!selected.target) return { ok: false, error: selected.error }
     const target = selected.target

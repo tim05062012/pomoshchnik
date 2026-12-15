@@ -10,6 +10,7 @@ import {
   CloudSun,
   Coins,
   Database,
+  Download,
   Ruler,
   FolderOpen,
   Globe,
@@ -40,6 +41,9 @@ import type {
   CompanionSettings,
   KnowledgeSettings,
   KnowledgeStatus,
+  LocalSpeechModelId,
+  LocalSpeechProgress,
+  LocalSpeechStatus,
   SyncSettings,
   SyncStatus,
   TerminalSettings,
@@ -114,6 +118,9 @@ export function SettingsModal({
   const [workspace, setWorkspace] = useState(settings.workspace)
   const [ui, setUi] = useState<UiSettings>(settings.ui)
   const [voice, setVoice] = useState<VoiceSettings>(settings.voice)
+  const [speechStatus, setSpeechStatus] = useState<LocalSpeechStatus | null>(null)
+  const [speechProgress, setSpeechProgress] = useState<LocalSpeechProgress | null>(null)
+  const [speechBusy, setSpeechBusy] = useState<LocalSpeechModelId | null>(null)
   const [knowledge, setKnowledge] = useState<KnowledgeSettings>(settings.knowledge)
   const [knowledgeStatus, setKnowledgeStatus] = useState<KnowledgeStatus | null>(null)
   const [knowledgeBusy, setKnowledgeBusy] = useState(false)
@@ -165,6 +172,16 @@ export function SettingsModal({
       .getSyncStatus()
       .then(setSyncStatus)
       .catch(() => setSyncStatus(null))
+    window.api
+      .getLocalSpeechStatus()
+      .then(setSpeechStatus)
+      .catch(() => setSpeechStatus(null))
+  }, [])
+
+  useEffect(() => {
+    return window.api.onLocalSpeechProgress((progress) => {
+      setSpeechProgress(progress)
+    })
   }, [])
 
   const refreshSync = async (): Promise<void> => {
@@ -383,6 +400,26 @@ export function SettingsModal({
     }
   }
 
+  const downloadSpeech = async (model: LocalSpeechModelId): Promise<void> => {
+    if (speechBusy) return
+    setSpeechBusy(model)
+    setSpeechProgress({ phase: 'binary', model, received: 0, total: 0, percent: 0 })
+    try {
+      const status = await window.api.downloadLocalSpeechModel(model)
+      setSpeechStatus(status)
+      notify(t('Модель распознавания готова'), 'success')
+    } catch (issue) {
+      notify(t('Не удалось скачать модель: {error}', { error: errorText(issue) }), 'error')
+      window.api
+        .getLocalSpeechStatus()
+        .then(setSpeechStatus)
+        .catch(() => undefined)
+    } finally {
+      setSpeechBusy(null)
+      setSpeechProgress(null)
+    }
+  }
+
   const save = async (): Promise<void> => {
     setError('')
     const parsed = parseMcp()
@@ -560,53 +597,151 @@ export function SettingsModal({
 
                 <h3 className="section-subtitle">{t('Голосовой ввод')}</h3>
                 <label className="field">
-                  <span className="field-label">{t('Модель транскрипции')}</span>
-                  <input
-                    type="text"
-                    value={voice.transcriptionModel}
-                    placeholder="whisper-1"
-                    spellCheck={false}
+                  <span className="field-label">{t('Распознавание речи')}</span>
+                  <select
+                    value={voice.engine}
                     onChange={(event) =>
-                      setVoice({ ...voice, transcriptionModel: event.target.value })
+                      setVoice({
+                        ...voice,
+                        engine: event.target.value as VoiceSettings['engine']
+                      })
                     }
-                  />
+                  >
+                    <option value="local">{t('Локально (Whisper на этом компьютере)')}</option>
+                    <option value="cloud">{t('Облачный STT API')}</option>
+                  </select>
                   <span className="field-hint">
-                    {t('Модель для распознавания речи (например, whisper-1).')}
+                    {voice.engine === 'local'
+                      ? t(
+                          'Аудио не покидает компьютер. Модель скачивается один раз и работает без интернета.'
+                        )
+                      : t('Аудио отправляется в Whisper-совместимый API.')}
                   </span>
                 </label>
-                <label className="field">
-                  <span className="field-label">{t('STT API (необязательно)')}</span>
-                  <input
-                    type="text"
-                    value={voice.baseUrl}
-                    placeholder="https://api.groq.com/openai/v1"
-                    spellCheck={false}
-                    onChange={(event) =>
-                      setVoice({ ...voice, baseUrl: event.target.value })
-                    }
-                  />
-                  <span className="field-hint">
-                    {t(
-                      'Whisper-совместимый API для распознавания речи. Если пусто, используется активный провайдер OpenAI/Groq/Mistral или их сохранённый профиль.'
-                    )}
-                  </span>
-                </label>
-                <label className="field">
-                  <span className="field-label">{t('Ключ STT API (необязательно)')}</span>
-                  <input
-                    type="password"
-                    value={voice.apiKey}
-                    spellCheck={false}
-                    autoComplete="off"
-                    placeholder={t('Ключ отдельного STT API')}
-                    onChange={(event) =>
-                      setVoice({ ...voice, apiKey: event.target.value })
-                    }
-                  />
-                  <span className="field-hint">
-                    {t('Ключ хранится зашифрованным на этом компьютере.')}
-                  </span>
-                </label>
+                {voice.engine === 'local' ? (
+                  <>
+                    <label className="field">
+                      <span className="field-label">{t('Локальная модель')}</span>
+                      <select
+                        value={voice.localModel}
+                        disabled={Boolean(speechBusy)}
+                        onChange={(event) =>
+                          setVoice({
+                            ...voice,
+                            localModel: event.target.value as VoiceSettings['localModel']
+                          })
+                        }
+                      >
+                        <option value="tiny">{t('Быстрая (tiny, ~32 МБ)')}</option>
+                        <option value="base">{t('Сбалансированная (base, ~60 МБ)')}</option>
+                        <option value="small">{t('Точная (small, ~190 МБ)')}</option>
+                      </select>
+                    </label>
+                    <div className="field">
+                      <span className="field-label">{t('Состояние модели')}</span>
+                      {speechStatus?.binary && speechStatus.models[voice.localModel] ? (
+                        <div className="voice-model-status ready">
+                          <Check size={16} />
+                          {t('Модель установлена')}
+                        </div>
+                      ) : speechBusy ? (
+                        <>
+                          <div className="voice-model-status">
+                            <Loader2 size={15} className="spin" />
+                            {speechProgress?.phase === 'binary'
+                              ? t('Скачиваю компонент распознавания… {percent}%', {
+                                  percent: speechProgress?.percent ?? 0
+                                })
+                              : t('Скачиваю модель… {percent}%', {
+                                  percent: speechProgress?.percent ?? 0
+                                })}
+                          </div>
+                          <div className="update-progress voice-progress">
+                            <span style={{ width: `${speechProgress?.percent ?? 0}%` }} />
+                          </div>
+                        </>
+                      ) : (
+                        <div className="voice-model-status">
+                          {speechStatus ? t('Модель не установлена') : t('Проверяю…')}
+                        </div>
+                      )}
+                      {!(speechStatus?.binary && speechStatus.models[voice.localModel]) &&
+                      !speechBusy ? (
+                        <div className="voice-actions">
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            onClick={() => void downloadSpeech(voice.localModel)}
+                          >
+                            <Download size={15} />
+                            {t('Скачать модель')}
+                          </button>
+                          {speechStatus?.directory ? (
+                            <button
+                              type="button"
+                              className="link-button"
+                              onClick={() => void window.api.openPath(speechStatus.directory)}
+                            >
+                              <FolderOpen size={14} />
+                              {t('Открыть папку моделей')}
+                            </button>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <label className="field">
+                      <span className="field-label">{t('Модель транскрипции')}</span>
+                      <input
+                        type="text"
+                        value={voice.transcriptionModel}
+                        placeholder="whisper-1"
+                        spellCheck={false}
+                        onChange={(event) =>
+                          setVoice({ ...voice, transcriptionModel: event.target.value })
+                        }
+                      />
+                      <span className="field-hint">
+                        {t('Модель для распознавания речи (например, whisper-1).')}
+                      </span>
+                    </label>
+                    <label className="field">
+                      <span className="field-label">{t('STT API (необязательно)')}</span>
+                      <input
+                        type="text"
+                        value={voice.baseUrl}
+                        placeholder="https://api.groq.com/openai/v1"
+                        spellCheck={false}
+                        onChange={(event) =>
+                          setVoice({ ...voice, baseUrl: event.target.value })
+                        }
+                      />
+                      <span className="field-hint">
+                        {t(
+                          'Whisper-совместимый API для распознавания речи. Если пусто, используется активный провайдер OpenAI/Groq/Mistral или их сохранённый профиль.'
+                        )}
+                      </span>
+                    </label>
+                    <label className="field">
+                      <span className="field-label">{t('Ключ STT API (необязательно)')}</span>
+                      <input
+                        type="password"
+                        value={voice.apiKey}
+                        spellCheck={false}
+                        autoComplete="off"
+                        placeholder={t('Ключ отдельного STT API')}
+                        onChange={(event) =>
+                          setVoice({ ...voice, apiKey: event.target.value })
+                        }
+                      />
+                      <span className="field-hint">
+                        {t('Ключ хранится зашифрованным на этом компьютере.')}
+                      </span>
+                    </label>
+                  </>
+                )}
                 <label className="field">
                   <span className="field-label">{t('Язык распознавания')}</span>
                   <select

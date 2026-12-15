@@ -13,6 +13,9 @@ import type {
   GeneratedFile,
   KnowledgeHit,
   KnowledgeStatus,
+  LocalSpeechModelId,
+  LocalSpeechProgress,
+  LocalSpeechStatus,
   McpServerSettings,
   McpServerStatus,
   MeetingSaveResult,
@@ -160,6 +163,22 @@ const api = {
     conversationId: string
   ): Promise<{ added: AttachmentRef | null; error?: string }> =>
     ipcRenderer.invoke('screenshots:capture', conversationId),
+  getLocalSpeechStatus: (): Promise<LocalSpeechStatus> =>
+    ipcRenderer.invoke('voice:localStatus'),
+  downloadLocalSpeechModel: (model: LocalSpeechModelId): Promise<LocalSpeechStatus> =>
+    ipcRenderer.invoke('voice:localDownload', model),
+  onLocalSpeechProgress: (
+    callback: (progress: LocalSpeechProgress) => void
+  ): (() => void) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      progress: LocalSpeechProgress
+    ): void => {
+      callback(progress)
+    }
+    ipcRenderer.on('voice:localProgress', listener)
+    return () => ipcRenderer.removeListener('voice:localProgress', listener)
+  },
   transcribe: (
     data: ArrayBuffer,
     mime: string,

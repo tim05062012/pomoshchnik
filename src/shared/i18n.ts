@@ -442,6 +442,28 @@ const EN: Record<string, string> = {
 
   // Voice
   'Голосовой ввод': 'Voice input',
+  'Распознавание речи': 'Speech recognition',
+  'Локально (Whisper на этом компьютере)': 'Local (Whisper on this computer)',
+  'Облачный STT API': 'Cloud STT API',
+  'Аудио не покидает компьютер. Модель скачивается один раз и работает без интернета.':
+    'Audio never leaves the computer. The model is downloaded once and works offline.',
+  'Аудио отправляется в Whisper-совместимый API.':
+    'Audio is sent to a Whisper-compatible API.',
+  'Локальная модель': 'Local model',
+  'Быстрая (tiny, ~32 МБ)': 'Fast (tiny, ~32 MB)',
+  'Сбалансированная (base, ~60 МБ)': 'Balanced (base, ~60 MB)',
+  'Точная (small, ~190 МБ)': 'Accurate (small, ~190 MB)',
+  'Состояние модели': 'Model status',
+  'Модель установлена': 'Model installed',
+  'Модель не установлена': 'Model is not installed',
+  'Проверяю…': 'Checking…',
+  'Скачать модель': 'Download model',
+  'Скачиваю компонент распознавания… {percent}%':
+    'Downloading the speech component… {percent}%',
+  'Скачиваю модель… {percent}%': 'Downloading the model… {percent}%',
+  'Модель распознавания готова': 'Speech model is ready',
+  'Не удалось скачать модель: {error}': 'Could not download the model: {error}',
+  'Открыть папку моделей': 'Open models folder',
   'Запись…': 'Recording…',
   'Остановить запись': 'Stop recording',
   'Распознаю речь…': 'Transcribing…',

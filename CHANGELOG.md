@@ -2,6 +2,13 @@
 
 All notable changes to Assistant are documented here.
 
+## [1.4.0] — 2026-12-15
+
+- **Speech recognition is now local by default**: voice input and meeting recordings are transcribed on the computer with bundled whisper.cpp (`whisper-cli.exe`) and a local Whisper model — audio never leaves the device, only LLM requests go to the network.
+- **Local model manager** in Settings → Internet → Voice input: choose tiny (~32 MB), base (~60 MB) or small (~190 MB), see the installation status and download the model once with a progress bar.
+- Recorded audio is converted to 16 kHz mono WAV on the device before transcription; cloud STT (`whisper-1` / Groq / Mistral / custom endpoint) remains available as an opt-in mode in the same settings section.
+- Meeting recordings use the same local engine with a duration-aware timeout.
+
 ## [1.3.4] — 2026-12-15
 
 - Fixed speech recognition on provod.ai: the default transcription model is now the valid audio model `yandex/speechkit-stt-general` instead of the chat model `whisper-1`, which caused HTTP 400 “The audio model does not support the requested parameters”.

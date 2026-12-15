@@ -11,6 +11,7 @@ import {
 import type { AttachmentRef } from '../../../shared/types'
 import { formatTokens } from '../../../shared/models'
 import { useI18n } from '../i18n'
+import { blobToWav } from '../audio'
 import { AttachmentChip } from './Attachments'
 
 interface Props {
@@ -113,9 +114,8 @@ export function Composer({
         stream.getTracks().forEach((track) => track.stop())
         const blob = new Blob(chunksRef.current, { type: mimeType })
         setTranscribing(true)
-        void blob
-          .arrayBuffer()
-          .then((buffer) => window.api.transcribe(buffer, mimeType, voiceLanguage))
+        void blobToWav(blob)
+          .then((buffer) => window.api.transcribe(buffer, 'audio/wav', voiceLanguage))
           .then((result) => {
             if (result.ok && result.text) {
               onTextChange(text ? `${text} ${result.text}` : result.text)

@@ -37,6 +37,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   voice: {
     transcriptionModel: '',
     language: 'auto',
+    engine: 'local',
+    localModel: 'base',
     baseUrl: '',
     apiKey: ''
   },
@@ -263,6 +265,11 @@ function normalizeVoice(raw: unknown): VoiceSettings {
       typeof voice.transcriptionModel === 'string' ? voice.transcriptionModel : '',
     language:
       voice.language === 'ru' || voice.language === 'en' ? voice.language : 'auto',
+    engine: voice.engine === 'cloud' ? 'cloud' : 'local',
+    localModel:
+      voice.localModel === 'tiny' || voice.localModel === 'small'
+        ? voice.localModel
+        : 'base',
     baseUrl: typeof voice.baseUrl === 'string' ? voice.baseUrl.trim() : '',
     apiKey: typeof voice.apiKey === 'string' ? voice.apiKey : ''
   }

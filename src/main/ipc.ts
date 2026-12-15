@@ -28,6 +28,7 @@ import {
 } from './agent/runtime'
 import { exportConversation } from './chat-export'
 import { captureScreen, listWorkspaceTree, previewFile, transcribeAudio, trashFile } from './files'
+import { downloadLocalSpeechModel, getLocalSpeechStatus } from './local-speech'
 import { saveMeeting, summarizeMeeting } from './meetings'
 import { getUsageStats } from './usage'
 import {
@@ -76,6 +77,8 @@ import { translate } from '../shared/i18n'
 import type {
   AgentEvent,
   AppSettings,
+  LocalSpeechModelId,
+  LocalSpeechProgress,
   McpServerSettings,
   ProviderSettings,
   SendMessagePayload
@@ -86,6 +89,9 @@ function broadcast(channel: string, payload: unknown): void {
     if (!win.isDestroyed()) win.webContents.send(channel, payload)
   }
 }
+
+let localSpeechDownload: Promise<Awaited<ReturnType<typeof downloadLocalSpeechModel>>> | null =
+  null
 
 function windowFrom(event: IpcMainInvokeEvent): BrowserWindow | undefined {
   return BrowserWindow.fromWebContents(event.sender) ?? undefined
@@ -373,8 +379,19 @@ export function registerIpc(): void {
     return captureScreen(conversationId, windowFrom(event) ?? null)
   })
 
-  ipcMain.handle(
-    'voice:transcribe',
+  ipcMain.handle('voice:localStatus', () => getLocalSpeechStatus())
+  ipcMain.handle('voice:localDownload', (_event, model: LocalSpeechModelId) => {
+    if (!localSpeechDownload) {
+      localSpeechDownload = downloadLocalSpeechModel(model, (progress: LocalSpeechProgress) => {
+        broadcast('voice:localProgress', progress)
+      }).finally(() => {
+        localSpeechDownload = null
+      })
+    }
+    return localSpeechDownload
+  })
+
+  ipcMain.handle('voice:transcribe',
     (
       _event,
       payload: { data: ArrayBuffer; mime: string; language: 'auto' | 'ru' | 'en' }

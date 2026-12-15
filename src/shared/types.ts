@@ -194,12 +194,31 @@ export interface PluginState {
   enabled: boolean
 }
 
+export type LocalSpeechModelId = 'tiny' | 'base' | 'small'
+
+export interface LocalSpeechStatus {
+  binary: boolean
+  models: Record<LocalSpeechModelId, boolean>
+  directory: string
+}
+
+export interface LocalSpeechProgress {
+  phase: 'binary' | 'model'
+  model: LocalSpeechModelId
+  received: number
+  total: number
+  percent: number
+}
+
 export interface VoiceSettings {
   transcriptionModel: string
   language: 'auto' | 'ru' | 'en'
-  /** Optional dedicated Whisper-compatible endpoint (base URL). */
+  /** Local Whisper is the default; audio never leaves the device in this mode. */
+  engine: 'local' | 'cloud'
+  localModel: LocalSpeechModelId
+  /** Optional dedicated Whisper-compatible endpoint (cloud mode only). */
   baseUrl: string
-  /** Optional API key for the dedicated speech endpoint. */
+  /** Optional API key for the dedicated cloud speech endpoint. */
   apiKey: string
 }
 
