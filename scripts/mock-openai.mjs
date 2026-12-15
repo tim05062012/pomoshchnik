@@ -148,6 +148,12 @@ function buildToolCall(text) {
       }
     }
   }
+  if (/computer control|управлен.*компьютер/i.test(text)) {
+    return {
+      name: 'computer_snapshot',
+      args: { window: 'computer-test', depth: 8, maxElements: 200 }
+    }
+  }
   return {
     name: 'create_document',
     args: {
@@ -303,10 +309,61 @@ const server = http.createServer(async (req, res) => {
       sendEvent(res, chunk({}, 'tool_calls'))
     } else {
       const toolName = lastAssistantTool?.tool_calls?.[0]?.function?.name ?? 'инструмент'
+      const toolNames = messages
+        .filter((message) => message.role === 'assistant' && message.tool_calls?.length)
+        .flatMap((message) => message.tool_calls.map((call) => call?.function?.name))
+      if (toolName === 'computer_snapshot' && !toolNames.includes('computer_action')) {
+        const match = /s\d+:e\d+\s+(?:Document|Edit)/.exec(toolContent)
+        if (match) {
+          const action = {
+            name: 'computer_action',
+            args: {
+              action: 'set_value',
+              id: match[0].split(/\s+/)[0],
+              value: 'UI automation works'
+            }
+          }
+          const args = JSON.stringify(action.args)
+          const callId = `call_${Date.now()}`
+          sendEvent(
+            res,
+            chunk({
+              role: 'assistant',
+              tool_calls: [
+                {
+                  index: 0,
+                  id: callId,
+                  type: 'function',
+                  function: { name: action.name, arguments: '' }
+                }
+              ]
+            })
+          )
+          for (let i = 0; i < args.length; i += 24) {
+            await sleep(8)
+            sendEvent(
+              res,
+              chunk({
+                tool_calls: [
+                  { index: 0, function: { arguments: args.slice(i, i + 24) } }
+                ]
+              })
+            )
+          }
+          sendEvent(res, chunk({}, 'tool_calls'))
+          res.write('data: [DONE]\n\n')
+          res.end()
+          return
+        }
+      }
       let text =
         toolName === 'create_presentation'
           ? 'Готово! Презентация создана. Откройте файл кнопкой «Открыть» — в ней два слайда и заметки докладчика.'
-          : toolName === 'create_spreadsheet'
+          : toolName === 'computer_action'
+            ? 'PC control action completed.'
+            : toolName === 'computer_snapshot'
+              ? 'PC control snapshot read.'
+              : toolName === 'create_spreadsheet'
             ? 'Готово! Таблица Excel создана. Внутри один лист с тестовыми данными.'
             : toolName === 'create_pdf'
               ? 'Готово! PDF создан. Проверьте русский текст и списки.'

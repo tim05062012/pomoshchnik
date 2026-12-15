@@ -39,6 +39,7 @@ import type {
   ChatSettings,
   CompanionInfo,
   CompanionSettings,
+  ComputerSettings,
   KnowledgeSettings,
   KnowledgeStatus,
   LocalSpeechModelId,
@@ -129,6 +130,7 @@ export function SettingsModal({
   const [companionInfo, setCompanionInfo] = useState<CompanionInfo | null>(null)
   const [chat, setChat] = useState<ChatSettings>(settings.chat)
   const [terminal, setTerminal] = useState<TerminalSettings>(settings.terminal)
+  const [computer, setComputer] = useState<ComputerSettings>(settings.computer)
   const [sync, setSync] = useState<SyncSettings>(settings.sync)
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null)
   const [syncBusy, setSyncBusy] = useState(false)
@@ -435,6 +437,7 @@ export function SettingsModal({
         companion,
         chat,
         terminal,
+        computer,
         sync,
         ui,
         mcpServers: parsed,
@@ -1064,6 +1067,57 @@ export function SettingsModal({
                       <div className="info-box">
                         {t(
                           'YOLO отключает подтверждения: модель сможет выполнить любую команду без вопроса. Используйте только если понимаете риск.'
+                        )}
+                      </div>
+                    ) : null}
+                  </>
+                ) : null}
+                <div className="field">
+                  <span className="field-label">{t('Управление компьютером')}</span>
+                  <div className="segmented">
+                    <button
+                      type="button"
+                      className={computer.enabled ? 'active' : ''}
+                      onClick={() => setComputer({ ...computer, enabled: true })}
+                    >
+                      {t('Включён')}
+                    </button>
+                    <button
+                      type="button"
+                      className={!computer.enabled ? 'active' : ''}
+                      onClick={() => setComputer({ ...computer, enabled: false })}
+                    >
+                      {t('Выключен')}
+                    </button>
+                  </div>
+                  <span className="field-hint">
+                    {t(
+                      'Ассистент видит интерфейс как дерево элементов Windows (UI Automation), а не как скриншот: нажимает кнопки, вводит текст и переключает окна. Работает с текстовыми моделями.'
+                    )}
+                  </span>
+                </div>
+                {computer.enabled ? (
+                  <>
+                    <label className="field">
+                      <span className="field-label">{t('Подтверждение действий')}</span>
+                      <select
+                        value={computer.confirmMode}
+                        onChange={(event) =>
+                          setComputer({
+                            ...computer,
+                            confirmMode: event.target.value as ComputerSettings['confirmMode']
+                          })
+                        }
+                      >
+                        <option value="run">{t('Один раз на задачу')}</option>
+                        <option value="all">{t('Каждое действие')}</option>
+                        <option value="yolo">{t('YOLO — без подтверждений')}</option>
+                      </select>
+                    </label>
+                    {computer.confirmMode === 'yolo' ? (
+                      <div className="info-box">
+                        {t(
+                          'YOLO отключает подтверждения: ассистент сможет нажимать кнопки и вводить текст без вопроса. Используйте только если понимаете риск.'
                         )}
                       </div>
                     ) : null}

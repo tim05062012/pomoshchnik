@@ -731,6 +731,17 @@ const EN: Record<string, string> = {
   'Разрешить': 'Allow',
   'Агент сможет выполнить эту команду на компьютере от вашего имени.':
     'The agent will run this command on your computer with your permissions.',
+  'Управление компьютером': 'Computer control',
+  'Ассистент видит интерфейс как дерево элементов Windows (UI Automation), а не как скриншот: нажимает кнопки, вводит текст и переключает окна. Работает с текстовыми моделями.':
+    'The assistant sees the interface as a tree of Windows UI Automation elements instead of a screenshot: it clicks buttons, types text and switches windows. Works with text-only models.',
+  'Подтверждение действий': 'Action confirmation',
+  'Один раз на задачу': 'Once per task',
+  'Каждое действие': 'Every action',
+  'YOLO отключает подтверждения: ассистент сможет нажимать кнопки и вводить текст без вопроса. Используйте только если понимаете риск.':
+    'YOLO disables confirmations: the assistant can click buttons and type text without asking. Use only if you understand the risk.',
+  'Разрешить управление компьютером?': 'Allow computer control?',
+  'Ассистент сможет нажимать кнопки, вводить текст и открывать окна на этом компьютере.':
+    'The assistant will be able to click buttons, type text and open windows on this computer.',
   'Расход (оценка)': 'Usage (estimate)',
   'Чатов': 'Chats',
   'Сообщений': 'Messages',

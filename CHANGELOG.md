@@ -2,6 +2,14 @@
 
 All notable changes to Assistant are documented here.
 
+## [1.5.0] — 2026-12-15
+
+- **PC control without screenshots**: new `computer_snapshot` and `computer_action` tools use the Windows UI Automation tree — buttons, fields, menus and windows are addressed by element id. This works with text-only models and uses far fewer tokens than screenshot + coordinate clicking.
+- Snapshot shows control types, names, values and supported patterns; actions include click, double-click, set value, type, focus, select, toggle, expand/collapse, scroll, read, key shortcuts, activate/close window and launch.
+- The UI Automation helper runs as a persistent process, so subsequent actions are fast and element references stay valid between calls.
+- New **Settings → Behavior → Computer control** section: enable/disable, and confirmation mode — once per task (default), every action, or YOLO without confirmations. Confirmation explains exactly what will be clicked, typed or launched.
+- Cyrillic Windows user paths are supported; the helper runs in a UTF-8 JSON protocol.
+
 ## [1.4.0] — 2026-12-15
 
 - **Speech recognition is now local by default**: voice input and meeting recordings are transcribed on the computer with bundled whisper.cpp (`whisper-cli.exe`) and a local Whisper model — audio never leaves the device, only LLM requests go to the network.

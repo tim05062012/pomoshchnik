@@ -3,6 +3,8 @@ import type { GeneratedFile, ToolCallView } from '../../shared/types'
 export interface ToolContext {
   workspace: string
   conversationId: string
+  /** Unique id of the current assistant run (one user request). */
+  runId?: string
   attachmentsDir: string
   signal?: AbortSignal
   locale: 'ru' | 'en'

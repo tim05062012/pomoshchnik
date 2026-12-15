@@ -12,6 +12,7 @@ import type {
   AppSettings,
   ChatSettings,
   CompanionSettings,
+  ComputerSettings,
   KnowledgeSettings,
   SyncSettings,
   McpServerSettings,
@@ -60,6 +61,10 @@ const DEFAULT_SETTINGS: AppSettings = {
     enabled: true,
     confirmMode: 'dangerous',
     timeoutSeconds: 60
+  },
+  computer: {
+    enabled: true,
+    confirmMode: 'run'
   },
   sync: {
     enabled: false,
@@ -386,6 +391,19 @@ function normalizeTerminal(raw: unknown): AppSettings['terminal'] {
   }
 }
 
+function normalizeComputer(raw: unknown): ComputerSettings {
+  const value = (raw ?? {}) as Partial<ComputerSettings>
+  return {
+    enabled: value.enabled !== false,
+    confirmMode:
+      value.confirmMode === 'all'
+        ? 'all'
+        : value.confirmMode === 'yolo'
+          ? 'yolo'
+          : 'run'
+  }
+}
+
 function normalizeUi(base: UiSettings, patch: Partial<UiSettings> | undefined): UiSettings {
   const merged = { ...base, ...(patch ?? {}) }
   return {
@@ -425,6 +443,7 @@ function mergeSettings(base: AppSettings, patch: Partial<AppSettings>): AppSetti
     companion: normalizeCompanion({ ...base.companion, ...(patch.companion ?? {}) }),
     chat: normalizeChat({ ...base.chat, ...(patch.chat ?? {}) }),
     terminal: normalizeTerminal({ ...base.terminal, ...(patch.terminal ?? {}) }),
+    computer: normalizeComputer({ ...base.computer, ...(patch.computer ?? {}) }),
     sync: normalizeSync({ ...base.sync, ...(patch.sync ?? {}) }),
     ui: normalizeUi(base.ui, patch.ui),
     onboardingDone:

@@ -1,12 +1,12 @@
 # Windows release
 
-Версия: **1.4.0**
+Версия: **1.5.0**
 
 ## Что публикуется
 
-- `Assistant-Setup-1.4.0.exe` — установщик (NSIS, per-user).
-- `Assistant-Portable-1.4.0.exe` — portable-версия без установки.
-- `Assistant-Setup-1.4.0.exe.blockmap` — дифференциальное обновление.
+- `Assistant-Setup-1.5.0.exe` — установщик (NSIS, per-user).
+- `Assistant-Portable-1.5.0.exe` — portable-версия без установки.
+- `Assistant-Setup-1.5.0.exe.blockmap` — дифференциальное обновление.
 - `SHA256SUMS.txt` — контрольные суммы.
 - `latest.yml` — автообновление.
 
@@ -21,14 +21,15 @@
 7. `node scripts/smoke-oauth-packaged.mjs`
 8. `node scripts/smoke-terminal.mjs`
 9. `node scripts/smoke-final-answer.mjs`
-10. `npm run dist` и проверить `release/Assistant-Setup-<version>.exe`,
+10. `node scripts/smoke-computer.mjs`
+11. `npm run dist` и проверить `release/Assistant-Setup-<version>.exe`,
     `release/Assistant-Portable-<version>.exe`, `release/latest.yml`.
-11. Проверить обновление с предыдущей версии (установить старую, запустить, дождаться баннера).
+12. Проверить обновление с предыдущей версии (установить старую, запустить, дождаться баннера).
 
 ## Выпуск
 
 ```powershell
-git tag v1.4.0
+git tag v1.5.0
 git push origin main --tags
 ```
 

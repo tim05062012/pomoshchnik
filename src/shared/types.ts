@@ -331,11 +331,19 @@ export interface TerminalSettings {
   timeoutSeconds: number
 }
 
+export interface ComputerSettings {
+  /** Windows UI Automation based PC control. */
+  enabled: boolean
+  /** Confirm each action, once per task, or never. */
+  confirmMode: 'all' | 'run' | 'yolo'
+}
+
 export interface AppSettings {
   provider: ProviderSettings
   providerProfiles: Record<string, ProviderSettings>
   search: SearchSettings
   terminal: TerminalSettings
+  computer: ComputerSettings
   workspace: string
   mcpServers: McpServerSettings[]
   plugins: PluginState[]
@@ -363,6 +371,7 @@ export interface ToolConfirmRequest {
   cwd: string
   reason?: string
   mode: 'dangerous' | 'all' | 'yolo'
+  kind?: 'terminal' | 'computer'
 }
 
 export interface PluginStatus {

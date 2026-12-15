@@ -1,6 +1,6 @@
 {
   "name": "pomoshchnik",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Assistant: desktop AI chat with BYOK, OAuth, MCP and documents",
   "main": "./out/main/index.js",
   "author": "Pomoshchnik",
@@ -17,7 +17,8 @@
     "test:dsml": "tsx scripts/test-dsml.ts",
     "test:presentation": "tsx scripts/test-presentation.ts",
     "dist": "npm run build && electron-builder --win",
-    "release": "npm run build && electron-builder --win nsis --publish always"
+    "release": "npm run build && electron-builder --win nsis --publish always",
+    "smoke:computer": "node scripts/smoke-computer.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

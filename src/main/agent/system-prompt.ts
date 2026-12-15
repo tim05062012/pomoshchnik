@@ -4,7 +4,8 @@ export function buildSystemPrompt(
   workspace: string,
   locale: Locale,
   research = false,
-  guardEnabled = false
+  guardEnabled = false,
+  computerEnabled = false
 ): string {
   const today = new Intl.DateTimeFormat(dateLocale(locale), {
     dateStyle: 'full',
@@ -65,6 +66,7 @@ Your abilities:
 - Read and write text files, list files, create folders, move/rename and open files.
 - Use MCP servers and built-in plugins when they are available. You may manage MCP servers and plugins with manage_mcp and manage_plugins, but only when the user explicitly asks.
 - Scanned PDFs and photos may arrive as images; read them visually and transcribe the important text.
+${computerEnabled ? '- Control the PC with computer_snapshot and computer_action. This uses the Windows UI Automation tree of buttons, fields and windows — not screenshots — so it also works with text-only models. Take a snapshot first, act by element id, and take a fresh snapshot after the UI changes. Never guess element ids.' : ''}
 
 Rules:
 1. If information is missing, ask one short clarifying question. Do not over-ask: propose a sensible option and proceed.
@@ -93,6 +95,7 @@ Rules:
 - Читать и сохранять текстовые файлы, смотреть папки, создавать папки, переименовывать и открывать файлы.
 - Пользоваться MCP-серверами и встроенными плагинами, если они подключены. Можешь управлять MCP-серверами и плагинами через manage_mcp и manage_plugins, но только по прямой просьбе пользователя.
 - Сканы PDF и фотографии могут прийти как изображения; читай их визуально и переноси важный текст.
+${computerEnabled ? '- Управляй компьютером через computer_snapshot и computer_action. Это дерево элементов Windows UI Automation (кнопки, поля, окна), а не скриншоты, поэтому работает и с текстовыми моделями. Сначала сделай снимок, действуй по id элемента, после изменения интерфейса делай новый снимок. Никогда не выдумывай id.' : ''}
 
 Правила:
 1. Если данных не хватает — задай один короткий уточняющий вопрос. Не переспрашивай по мелочам: предлагай разумный вариант и делай.

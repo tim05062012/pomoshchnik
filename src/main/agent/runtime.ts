@@ -31,6 +31,7 @@ import {
 } from '../tools/extract'
 import { makeCallView } from '../tools/types'
 import type { ToolDefinition, ToolContext, ToolOutcome } from '../tools/types'
+import { computerTools } from '../tools/computer'
 import { buildSystemPrompt } from './system-prompt'
 import { extractDsmlToolCalls, safeStreamingPrefix } from './dsml'
 import { describeError } from './errors'
@@ -59,6 +60,7 @@ const builtinTools = new Map<string, ToolDefinition>(
     ...manageTools,
     ...knowledgeTools,
     ...terminalTools,
+    ...computerTools,
     ...moderationTools
   ].map(
     (tool) => [tool.name, tool]
@@ -450,9 +452,11 @@ function toolsForModel(): Array<Record<string, unknown>> {
   const tools: Array<Record<string, unknown>> = []
   const settings = getSettings()
   const terminalEnabled = settings.terminal.enabled
+  const computerEnabled = settings.computer.enabled
   const guardEnabled = settings.chat.insultGuard
   for (const tool of builtinTools.values()) {
     if (tool.name === 'run_command' && !terminalEnabled) continue
+    if (tool.name.startsWith('computer_') && !computerEnabled) continue
     if (tool.name === 'block_chat' && !guardEnabled) continue
     tools.push({
       type: 'function',
@@ -580,6 +584,7 @@ async function runAgent(
   const workspace = settings.workspace
   const locale = settings.ui.locale
   const research = Boolean(options.research ?? payload.research)
+  const runId = randomUUID()
 
   let finalText = ''
   const allCalls: ToolCallView[] = []
@@ -663,7 +668,8 @@ async function runAgent(
       workspace,
       locale,
       research,
-      settings.chat.insultGuard
+      settings.chat.insultGuard,
+      settings.computer.enabled
     )
     const toolTokens = tools.length ? estimateTokens(JSON.stringify(tools)) : 0
     const outputReserve = Math.max(
@@ -765,6 +771,7 @@ async function runAgent(
     const ctx: ToolContext = {
       workspace,
       conversationId,
+      runId,
       attachmentsDir: conversationAttachmentsDir(conversationId),
       signal,
       locale
