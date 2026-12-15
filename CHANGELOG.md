@@ -2,6 +2,10 @@
 
 All notable changes to Assistant are documented here.
 
+## [1.3.4] — 2026-12-15
+
+- Fixed speech recognition on provod.ai: the default transcription model is now the valid audio model `yandex/speechkit-stt-general` instead of the chat model `whisper-1`, which caused HTTP 400 “The audio model does not support the requested parameters”.
+
 ## [1.3.3] — 2026-12-15
 
 - **Presentation slide size fix**: decks switched to the wide 13.333×7.5 layout that matches the design coordinates; content no longer renders larger than the slide.

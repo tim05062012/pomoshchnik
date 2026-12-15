@@ -218,7 +218,18 @@ function speechEndpoint(baseUrl: string): string {
 function speechModelFor(baseUrl: string, presetId: string, configured: string): string {
   const explicit = configured.trim()
   if (explicit) return explicit
-  if (presetId === 'groq' || /groq\.com/i.test(baseUrl)) return 'whisper-large-v3-turbo'
+  let host = ''
+  try {
+    host = new URL(baseUrl).hostname.toLowerCase()
+  } catch {
+    host = ''
+  }
+  if (presetId === 'groq' || host === 'api.groq.com' || host.endsWith('.groq.com')) {
+    return 'whisper-large-v3-turbo'
+  }
+  if (host === 'api.provod.ai' || presetId === 'provod') {
+    return 'yandex/speechkit-stt-general'
+  }
   return 'whisper-1'
 }
 
