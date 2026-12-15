@@ -2,6 +2,15 @@
 
 All notable changes to Assistant are documented here.
 
+## [1.6.1] — 2026-12-15
+
+- **Android UI redesigned** to a standard Material-style shell: a single top app bar with chat title/model chip and an overflow menu, bottom navigation (Чат · Чаты · Настройки), cards in Settings, a cleaner chat list, an empty state with tonal actions, and a system-following dark theme.
+- **Live agent activity log**, modeled after the desktop trace: a collapsible “Использовано N: …” header, each thought with a live timer and reasoning text, tool rows with category, argument preview, status and expandable result, plus a current-activity spinner.
+- Reasoning is captured from OpenAI-compatible `reasoning_content` / `reasoning` / `thinking` fields, `<think>…</think>` content tags, and Anthropic thinking blocks. The trace is saved with the chat message.
+- Companion mode also shows PC reasoning and tool events in the same trace.
+- Android accessibility snapshots now skip empty layout nodes, reducing tree size, tokens and latency during phone control.
+- The activity trace shows exactly what the agent is doing while it controls the phone, so long steps no longer look frozen.
+
 ## [1.6.0] — 2026-12-15
 
 **Mobile 1.0 feature milestone** (technical version 1.6.0 so auto-update from 1.5.0 keeps working).

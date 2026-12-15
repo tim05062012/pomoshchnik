@@ -8,11 +8,14 @@ import {
   Download,
   FileSpreadsheet,
   FileText,
+  History,
   LayoutTemplate,
   Link2,
   Loader2,
+  MessageCircle,
   MessageSquarePlus,
   Mic,
+  MoreVertical,
   Paperclip,
   Pencil,
   Pin,
@@ -56,7 +59,9 @@ import {
   sendStandalone,
   sendStandaloneAgent,
   sendStandaloneStream,
-  streamCompanionChat
+  streamCompanionChat,
+  type AgentTraceEntry,
+  type AgentTraceEvent
 } from './api'
 import type { AgentConfirmRequest } from './agentTools'
 import { parsePresentationSlides } from './agentTools'
@@ -122,6 +127,7 @@ import {
   type QwenDevice
 } from './oauth'
 import { renderMarkdown } from './markdown'
+import { TraceView } from './TraceView'
 
 type Screen = 'chat' | 'settings' | 'chats'
 
@@ -496,6 +502,8 @@ export default function App(): React.JSX.Element {
   const [settingsSaved, setSettingsSaved] = useState(false)
   const endRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const traceRef = useRef<AgentTraceEntry[]>([])
+  const [moreOpen, setMoreOpen] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const abortRef = useRef<AbortController | null>(null)
 
@@ -767,6 +775,10 @@ export default function App(): React.JSX.Element {
   }, [current?.messages, status])
 
   const messages = current?.messages ?? []
+  const lastChatMessage = messages[messages.length - 1]
+  const hasActiveTrace = Boolean(
+    sending && lastChatMessage?.role === 'assistant' && lastChatMessage.trace?.length
+  )
   const blockedUntil =
     current?.blockedUntil && current.blockedUntil > Date.now()
       ? current.blockedUntil
@@ -1421,6 +1433,7 @@ export default function App(): React.JSX.Element {
     setStatus(t.thinking)
     setError('')
     setContext(null)
+    traceRef.current = []
     abortRef.current = new AbortController()
 
     const updateAssistant = (patch: Partial<ChatMessage>): void => {
@@ -1435,8 +1448,125 @@ export default function App(): React.JSX.Element {
       })
     }
 
+    const setTrace = (next: AgentTraceEntry[]): void => {
+      traceRef.current = next
+      updateAssistant({ trace: next })
+    }
+
+    const applyTraceEvent = (event: AgentTraceEvent): void => {
+      const current = traceRef.current
+      switch (event.type) {
+        case 'thought-start':
+          setTrace([
+            ...current,
+            {
+              id: event.id,
+              kind: 'thought',
+              label: config.locale === 'en' ? 'Thought' : 'Мысль',
+              text: '',
+              status: 'running',
+              startedAt: event.startedAt
+            }
+          ])
+          break
+        case 'thought-delta': {
+          const index = current.findIndex((entry) => entry.id === event.id)
+          if (index < 0) return
+          const next = [...current]
+          next[index] = {
+            ...next[index],
+            text: `${next[index].text ?? ''}${event.delta}`.slice(0, 12_000)
+          }
+          setTrace(next)
+          break
+        }
+        case 'thought-end': {
+          setTrace(
+            current.map((entry) =>
+              entry.id === event.id
+                ? {
+                    ...entry,
+                    status: 'done',
+                    durationMs: event.durationMs ?? Math.max(0, Date.now() - entry.startedAt)
+                  }
+                : entry
+            )
+          )
+          break
+        }
+        case 'tool-start':
+          setTrace([
+            ...current,
+            {
+              id: event.id,
+              kind: 'tool',
+              tool: event.tool,
+              label: event.label,
+              detail: event.detail,
+              status: 'running',
+              startedAt: event.startedAt
+            }
+          ])
+          break
+        case 'tool-end': {
+          setTrace(
+            current.map((entry) =>
+              entry.id === event.id
+                ? {
+                    ...entry,
+                    status: event.status,
+                    durationMs: event.durationMs ?? Math.max(0, Date.now() - entry.startedAt),
+                    output: event.output
+                  }
+                : entry
+            )
+          )
+          break
+        }
+      }
+    }
+
+    const finalizeTrace = (): void => {
+      if (!traceRef.current.some((entry) => entry.status === 'running')) return
+      const now = Date.now()
+      setTrace(
+        traceRef.current.map((entry) =>
+          entry.status === 'running'
+            ? {
+                ...entry,
+                status: 'done',
+                durationMs: entry.durationMs ?? Math.max(0, now - entry.startedAt)
+              }
+            : entry
+        )
+      )
+    }
+
     try {
       if (useCompanion) {
+        let companionThoughtId: string | null = null
+        let companionThoughtStarted = 0
+        const closeCompanionThought = (): void => {
+          if (!companionThoughtId) return
+          applyTraceEvent({
+            type: 'thought-end',
+            id: companionThoughtId,
+            durationMs: Date.now() - companionThoughtStarted
+          })
+          companionThoughtId = null
+        }
+        const openCompanionThought = (): string => {
+          if (!companionThoughtId) {
+            companionThoughtId = `thought_comp_${Date.now()}`
+            companionThoughtStarted = Date.now()
+            applyTraceEvent({
+              type: 'thought-start',
+              id: companionThoughtId,
+              startedAt: companionThoughtStarted
+            })
+          }
+          return companionThoughtId
+        }
         let conversation = withMessages
         const serverBacked = companionChats.some((chat) => chat.id === base.id)
         if (!serverBacked) {
@@ -1463,6 +1593,9 @@ export default function App(): React.JSX.Element {
                   )
                 }
               })
+            } else if (event.type === 'reasoning-delta' && event.text) {
+              const id = openCompanionThought()
+              applyTraceEvent({ type: 'thought-delta', id, delta: String(event.text) })
             } else if (event.type === 'status' && event.text) {
               setStatus(event.text)
             } else if (event.type === 'context') {
@@ -1470,9 +1603,32 @@ export default function App(): React.JSX.Element {
                 used: Number(event.usedTokens ?? 0),
                 limit: Number(event.limitTokens ?? 0)
               })
-            } else if (event.type === 'tool-start' && event.call?.label) {
-              setStatus(String(event.call.label))
+            } else if (event.type === 'tool-start' && event.call) {
+              closeCompanionThought()
+              setStatus(String(event.call.label ?? event.call.name ?? ''))
+              applyTraceEvent({
+                type: 'tool-start',
+                id: String(event.call.id ?? `tool_${Date.now()}`),
+                tool: String(event.call.name ?? 'tool'),
+                label: String(event.call.name ?? 'Tool'),
+                detail: String(event.call.label ?? ''),
+                startedAt: Number(event.call.startedAt ?? Date.now())
+              })
+            } else if (event.type === 'tool-end' && event.call) {
+              applyTraceEvent({
+                type: 'tool-end',
+                id: String(event.call.id ?? ''),
+                status: event.call.status === 'error' ? 'error' : 'done',
+                durationMs:
+                  typeof event.call.finishedAt === 'number' &&
+                  typeof event.call.startedAt === 'number'
+                    ? Math.max(0, event.call.finishedAt - event.call.startedAt)
+                    : undefined,
+                output: String(event.call.summary ?? '')
+              })
             } else if (event.type === 'done') {
+              closeCompanionThought()
+              finalizeTrace()
               setStatus('')
               const final = event.message
               if (final && typeof final.content === 'string') {
@@ -1494,12 +1650,18 @@ export default function App(): React.JSX.Element {
                 })
               }
             } else if (event.type === 'blocked' && event.until) {
+              closeCompanionThought()
+              finalizeTrace()
               setCurrent((previous) =>
                 previous ? { ...previous, blockedUntil: event.until } : previous
               )
             } else if (event.type === 'aborted') {
+              closeCompanionThought()
+              finalizeTrace()
               setStatus('')
             } else if (event.type === 'error' && event.message) {
+              closeCompanionThought()
+              finalizeTrace()
               setError(String(event.message))
               setStatus('')
             }
@@ -1558,7 +1720,8 @@ export default function App(): React.JSX.Element {
                 updateAssistant({ content: answer })
               },
               onStatus: (text) => setStatus(text),
-              confirm: askConfirm
+              confirm: askConfirm,
+              onTrace: applyTraceEvent
             },
             abortRef.current.signal
           )
@@ -1572,6 +1735,8 @@ export default function App(): React.JSX.Element {
           ) {
             throw agentIssue
           }
+          traceRef.current = []
+          updateAssistant({ trace: undefined })
           await sendStandaloneStream(
             sendConfig,
             [...base.messages, userMessage],
@@ -1589,11 +1754,15 @@ export default function App(): React.JSX.Element {
           answer = finalAnswer
           updateAssistant({ content: answer })
         }
+        finalizeTrace()
+        const savedTrace = traceRef.current.length ? traceRef.current : undefined
         const saved: Conversation = {
           ...withMessages,
           updatedAt: Date.now(),
           messages: withMessages.messages.map((message) =>
-            message.id === assistantId ? { ...message, content: answer } : message
+            message.id === assistantId
+              ? { ...message, content: answer, trace: savedTrace }
+              : message
           )
         }
         persistLocal(saved)
@@ -1601,6 +1770,7 @@ export default function App(): React.JSX.Element {
       }
     } catch (issue) {
       const message = issue instanceof Error ? issue.message : String(issue)
+      finalizeTrace()
       if (message !== 'AbortError') {
         setError(message)
         updateAssistant({
@@ -1852,47 +2022,87 @@ export default function App(): React.JSX.Element {
         </div>
       ) : null}
       <header className="topbar">
-        <div className="brand">
-          <div className="logo">A</div>
-          <div>
-            <div className="brand-name">Assistant</div>
-            <div className="brand-sub">
+        {screen === 'chat' ? (
+          <button
+            type="button"
+            className="icon-button"
+            onClick={() => setScreen('chats')}
+            title={t.chats}
+            aria-label={t.chats}
+          >
+            <MessageCircle size={22} />
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="icon-button"
+            onClick={() => setScreen('chat')}
+            title={config.locale === 'en' ? 'Back' : 'Назад'}
+            aria-label={config.locale === 'en' ? 'Back' : 'Назад'}
+          >
+            <ChevronLeft size={24} />
+          </button>
+        )}
+        <div className="topbar-title">
+          <div className="topbar-heading">
+            {screen === 'settings'
+              ? t.settings
+              : screen === 'chats'
+                ? t.chats
+                : current?.title?.trim() || 'Assistant'}
+          </div>
+          {screen === 'chat' ? (
+            <button type="button" className="model-chip" onClick={openModelSheet}>
               {useCompanion ? (
                 <>
-                  <Wifi size={11} /> {t.companion}
+                  <Wifi size={12} /> {t.companion}
                 </>
               ) : (
-                <button type="button" className="model-trigger" onClick={openModelSheet}>
+                <>
                   <span>{config.model}</span>
-                  <ChevronDown size={13} />
-                </button>
+                  <ChevronDown size={14} />
+                </>
               )}
-            </div>
-          </div>
+            </button>
+          ) : null}
         </div>
         <div className="topbar-actions">
-          <button type="button" className="icon-button" onClick={() => setScreen('chats')}>
-            <MessageSquarePlus size={21} />
-          </button>
-          <button
-            type="button"
-            className="icon-button"
-            onClick={() => setExportOpen(true)}
-            title={config.locale === 'en' ? 'Export chat' : 'Экспорт чата'}
-          >
-            <Download size={20} />
-          </button>
-          <button type="button" className="icon-button" onClick={() => setScreen('settings')}>
-            <Settings size={21} />
-          </button>
-          <button
-            type="button"
-            className="icon-button"
-            onClick={() => setMeetingOpen(true)}
-            title={config.locale === 'en' ? 'Meeting recording' : 'Запись встречи'}
-          >
-            <AudioLines size={20} />
-          </button>
+          {screen === 'chat' ? (
+            <>
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => void startNewChat()}
+                title={t.newChat}
+                aria-label={t.newChat}
+              >
+                <MessageSquarePlus size={21} />
+              </button>
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => setMoreOpen(true)}
+                title={config.locale === 'en' ? 'More' : 'Ещё'}
+                aria-label={config.locale === 'en' ? 'More' : 'Ещё'}
+              >
+                <MoreVertical size={22} />
+              </button>
+            </>
+          ) : screen === 'chats' ? (
+            <button
+              type="button"
+              className="icon-button"
+              onClick={() => void startNewChat()}
+              title={t.newChat}
+              aria-label={t.newChat}
+            >
+              <MessageSquarePlus size={21} />
+            </button>
+          ) : (
+            <span className={`saved ${settingsSaved ? 'visible' : ''}`}>
+              <Check size={15} /> {t.saved}
+            </span>
+          )}
         </div>
       </header>
 
@@ -1988,38 +2198,53 @@ export default function App(): React.JSX.Element {
                 </div>
               </div>
             ) : (
-              messages.map((message) => (
+              messages.map((message, messageIndex) => (
                 <div key={message.id} className={`bubble-row ${message.role}`}>
+                  {message.role === 'assistant' ? (
+                    <div className="assistant-avatar" aria-hidden="true">
+                      A
+                    </div>
+                  ) : null}
                   <div className={`bubble ${message.role} ${message.error ? 'error' : ''}`}>
                     {message.role === 'assistant' ? (
-                      message.content ? (
-                        <>
-                          <div
-                            className="markdown"
-                            dangerouslySetInnerHTML={{ __html: renderMarkdown(message.content) }}
+                      <>
+                        {message.trace?.length ? (
+                          <TraceView
+                            trace={message.trace}
+                            active={sending && messageIndex === messages.length - 1}
+                            status={status}
+                            locale={config.locale}
                           />
-                          {!message.error ? (
-                            <button
-                              type="button"
-                              className="speak-button"
-                              onClick={() => void speakMessage(message.content, message.id)}
-                              title={config.locale === 'en' ? 'Read aloud' : 'Озвучить'}
-                            >
-                              {speakingId === message.id ? (
-                                <Square size={12} fill="currentColor" />
-                              ) : (
-                                <Volume2 size={14} />
-                              )}
-                            </button>
-                          ) : null}
-                        </>
-                      ) : (
-                        <div className="typing">
-                          <span />
-                          <span />
-                          <span />
-                        </div>
-                      )
+                        ) : null}
+                        {message.content ? (
+                          <>
+                            <div
+                              className="markdown"
+                              dangerouslySetInnerHTML={{ __html: renderMarkdown(message.content) }}
+                            />
+                            {!message.error ? (
+                              <button
+                                type="button"
+                                className="speak-button"
+                                onClick={() => void speakMessage(message.content, message.id)}
+                                title={config.locale === 'en' ? 'Read aloud' : 'Озвучить'}
+                              >
+                                {speakingId === message.id ? (
+                                  <Square size={12} fill="currentColor" />
+                                ) : (
+                                  <Volume2 size={14} />
+                                )}
+                              </button>
+                            ) : null}
+                          </>
+                        ) : message.trace?.length ? null : (
+                          <div className="typing">
+                            <span />
+                            <span />
+                            <span />
+                          </div>
+                        )}
+                      </>
                     ) : (
                       <>
                         {(message.attachments ?? []).some(
@@ -2055,7 +2280,7 @@ export default function App(): React.JSX.Element {
                 </div>
               ))
             )}
-            {status ? <div className="status-line">{status}</div> : null}
+            {status && !hasActiveTrace ? <div className="status-line">{status}</div> : null}
             <div ref={endRef} />
           </main>
 
@@ -2173,16 +2398,6 @@ export default function App(): React.JSX.Element {
 
       {screen === 'settings' ? (
         <section className="panel">
-          <div className="panel-header">
-            <button type="button" className="icon-button" onClick={() => setScreen('chat')}>
-              <ChevronLeft size={24} />
-            </button>
-            <h2>{t.settings}</h2>
-            <span className={`saved ${settingsSaved ? 'visible' : ''}`}>
-              <Check size={14} /> {t.saved}
-            </span>
-          </div>
-
           <div className="panel-body">
             <div className="field">
               <label>{t.language}</label>
@@ -2906,15 +3121,6 @@ export default function App(): React.JSX.Element {
 
       {screen === 'chats' ? (
         <section className="panel">
-          <div className="panel-header">
-            <button type="button" className="icon-button" onClick={() => setScreen('chat')}>
-              <ChevronLeft size={24} />
-            </button>
-            <h2>{t.chats}</h2>
-            <button type="button" className="icon-button" onClick={() => void startNewChat()}>
-              <MessageSquarePlus size={22} />
-            </button>
-          </div>
           <div className="panel-body chat-list">
             <div className="chat-filters">
               <button
@@ -3015,6 +3221,96 @@ export default function App(): React.JSX.Element {
           <button type="button" onClick={() => setScreen('settings')}>
             {t.connect}
           </button>
+        </div>
+      ) : null}
+
+      <nav className="bottom-nav" aria-label={config.locale === 'en' ? 'Main navigation' : 'Навигация'}>
+        <button
+          type="button"
+          className={screen === 'chat' ? 'active' : ''}
+          onClick={() => setScreen('chat')}
+        >
+          <span className="bottom-nav-icon">
+            <MessageCircle size={22} />
+          </span>
+          <span>{config.locale === 'en' ? 'Chat' : 'Чат'}</span>
+        </button>
+        <button
+          type="button"
+          className={screen === 'chats' ? 'active' : ''}
+          onClick={() => setScreen('chats')}
+        >
+          <span className="bottom-nav-icon">
+            <History size={22} />
+          </span>
+          <span>{t.chats}</span>
+        </button>
+        <button
+          type="button"
+          className={screen === 'settings' ? 'active' : ''}
+          onClick={() => setScreen('settings')}
+        >
+          <span className="bottom-nav-icon">
+            <Settings size={22} />
+          </span>
+          <span>{t.settings}</span>
+        </button>
+      </nav>
+
+      {moreOpen ? (
+        <div className="sheet-backdrop" role="presentation" onClick={() => setMoreOpen(false)}>
+          <div
+            className="model-sheet more-sheet"
+            role="dialog"
+            aria-modal="true"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="sheet-grip" />
+            <button
+              type="button"
+              className="more-row"
+              onClick={() => {
+                setMoreOpen(false)
+                setExportOpen(true)
+              }}
+            >
+              <Download size={18} />
+              <span>{config.locale === 'en' ? 'Export chat' : 'Экспорт чата'}</span>
+            </button>
+            <button
+              type="button"
+              className="more-row"
+              onClick={() => {
+                setMoreOpen(false)
+                setMeetingOpen(true)
+              }}
+            >
+              <AudioLines size={18} />
+              <span>{config.locale === 'en' ? 'Meeting recording' : 'Запись встречи'}</span>
+            </button>
+            <button
+              type="button"
+              className="more-row"
+              onClick={() => {
+                setMoreOpen(false)
+                openModelSheet()
+              }}
+            >
+              <SlidersHorizontal size={18} />
+              <span>{config.locale === 'en' ? 'Switch model' : 'Сменить модель'}</span>
+            </button>
+            <button
+              type="button"
+              className="more-row"
+              onClick={() => {
+                setMoreOpen(false)
+                setScreen('settings')
+              }}
+            >
+              <Settings size={18} />
+              <span>{t.settings}</span>
+            </button>
+          </div>
         </div>
       ) : null}
 

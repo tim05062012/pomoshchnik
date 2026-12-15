@@ -33,7 +33,47 @@ export interface ChatMessage {
   createdAt: number
   error?: string
   attachments?: ChatAttachment[]
+  /** Ordered reasoning and tool activity for the assistant answer. */
+  trace?: AgentTraceEntry[]
 }
+
+export interface AgentTraceEntry {
+  id: string
+  kind: 'thought' | 'tool'
+  /** Short category label: Мысль / Телефон / Файлы / Поиск. */
+  label: string
+  /** Reasoning text for thought entries. */
+  text?: string
+  /** Tool name for tool entries. */
+  tool?: string
+  /** Compact arguments preview for tool entries. */
+  detail?: string
+  /** Compact result preview for tool entries. */
+  output?: string
+  status: 'running' | 'done' | 'error'
+  startedAt: number
+  durationMs?: number
+}
+
+export type AgentTraceEvent =
+  | { type: 'thought-start'; id: string; startedAt: number }
+  | { type: 'thought-delta'; id: string; delta: string }
+  | { type: 'thought-end'; id: string; durationMs?: number }
+  | {
+      type: 'tool-start'
+      id: string
+      tool: string
+      label: string
+      detail?: string
+      startedAt: number
+    }
+  | {
+      type: 'tool-end'
+      id: string
+      status: 'done' | 'error'
+      durationMs?: number
+      output?: string
+    }
 
 export interface ConversationMeta {
   id: string
@@ -793,6 +833,7 @@ export interface AgentCallbacks {
   onDelta: (text: string) => void
   onStatus: (text: string) => void
   confirm: (request: AgentConfirmRequest) => Promise<boolean>
+  onTrace?: (event: AgentTraceEvent) => void
 }
 
 interface AgentToolCall {
@@ -866,18 +907,101 @@ function parseToolArguments(value: string): Record<string, unknown> {
   }
 }
 
+function traceCategory(name: string, locale: 'ru' | 'en'): string {
+  if (name.startsWith('phone_')) return locale === 'en' ? 'Phone' : 'Телефон'
+  if (name.startsWith('create_')) return locale === 'en' ? 'Files' : 'Файлы'
+  if (name === 'web_search') return locale === 'en' ? 'Search' : 'Поиск'
+  if (name === 'search_knowledge') return locale === 'en' ? 'Knowledge' : 'Знания'
+  if (name === 'get_current_datetime') return locale === 'en' ? 'Time' : 'Время'
+  if (name === 'open_url') return locale === 'en' ? 'Link' : 'Ссылка'
+  return name
+}
+
+function traceToolDetail(name: string, args: Record<string, unknown>): string {
+  const parts: string[] = []
+  for (const [key, value] of Object.entries(args)) {
+    if (value === null || value === undefined || value === '') continue
+    const text =
+      typeof value === 'string'
+        ? value
+        : typeof value === 'number' || typeof value === 'boolean'
+          ? String(value)
+          : JSON.stringify(value)
+    parts.push(`${key}=${text.replace(/\s+/g, ' ').slice(0, 90)}`)
+  }
+  return (parts.join(' ') || name).slice(0, 220)
+}
+
 async function streamOpenAiAgentTurn(
   config: Config,
   messages: Array<Record<string, unknown>>,
   allowTools: boolean,
   onDelta: (text: string) => void,
+  onReasoning: (text: string) => void,
   signal: AbortSignal
 ): Promise<OpenAiTurn> {
   const preset = presetById(config.presetId)
   const base = normalizeUrl(config.baseUrl || preset.baseUrl)
   let buffer = ''
   let text = ''
+  let thinkMode = false
+  let thinkResolved = false
+  let thinkPrefix = ''
   const calls: AgentToolCall[] = []
+
+  const appendAnswer = (value: string): void => {
+    if (!value) return
+    text += value
+    onDelta(value)
+  }
+
+  const processContent = (chunk: string): void => {
+    let current = chunk
+    while (current) {
+      if (thinkMode) {
+        const end = current.indexOf('</think>')
+        if (end < 0) {
+          onReasoning(current)
+          return
+        }
+        if (end > 0) onReasoning(current.slice(0, end))
+        thinkMode = false
+        current = current.slice(end + 8)
+      } else {
+        const start = current.indexOf('<think>')
+        if (start < 0) {
+          appendAnswer(current)
+          return
+        }
+        if (start > 0) appendAnswer(current.slice(0, start))
+        thinkMode = true
+        current = current.slice(start + 7)
+      }
+    }
+  }
+
+  const acceptContent = (chunk: string): void => {
+    if (!chunk) return
+    if (!thinkResolved) {
+      thinkPrefix += chunk
+      const trimmed = thinkPrefix.trimStart()
+      if ('<think>'.startsWith(trimmed) && trimmed.length < 7) return
+      thinkResolved = true
+      if (trimmed.startsWith('<think>')) {
+        thinkMode = true
+        const rest = trimmed.slice(7)
+        thinkPrefix = ''
+        if (rest) processContent(rest)
+        return
+      }
+      const pending = thinkPrefix
+      thinkPrefix = ''
+      processContent(pending)
+      return
+    }
+    processContent(chunk)
+  }
+
   const body: Record<string, unknown> = {
     model: config.model,
     messages,
@@ -902,9 +1026,17 @@ async function streamOpenAiAgentTurn(
           const choice = event?.choices?.[0]
           const delta = choice?.delta ?? choice?.message
           if (!delta) return
+          const reasoning =
+            typeof delta.reasoning_content === 'string'
+              ? delta.reasoning_content
+              : typeof delta.reasoning === 'string'
+                ? delta.reasoning
+                : typeof delta.thinking === 'string'
+                  ? delta.thinking
+                  : ''
+          if (reasoning) onReasoning(reasoning)
           if (typeof delta.content === 'string' && delta.content) {
-            text += delta.content
-            onDelta(delta.content)
+            acceptContent(delta.content)
           }
           const toolCalls = Array.isArray(delta.tool_calls) ? delta.tool_calls : []
           for (const part of toolCalls) {
@@ -927,6 +1059,11 @@ async function streamOpenAiAgentTurn(
       })
     }
   })
+  if (thinkPrefix) {
+    const pending = thinkPrefix
+    thinkPrefix = ''
+    if (!thinkResolved) processContent(pending)
+  }
   return {
     text,
     calls: calls
@@ -944,6 +1081,7 @@ async function streamAnthropicAgentTurn(
   system: string,
   allowTools: boolean,
   onDelta: (text: string) => void,
+  onReasoning: (text: string) => void,
   signal: AbortSignal
 ): Promise<AnthropicTurn> {
   const base = normalizeUrl(config.baseUrl || 'https://api.anthropic.com/v1')
@@ -984,6 +1122,9 @@ async function streamAnthropicAgentTurn(
               text += block.text
               onDelta(block.text)
             }
+            if (block?.type === 'thinking' && typeof block.thinking === 'string' && block.thinking) {
+              onReasoning(block.thinking)
+            }
             if (block?.type === 'tool_use') {
               pending.set(Number(event.index), {
                 id: String(block.id ?? ''),
@@ -998,6 +1139,13 @@ async function streamAnthropicAgentTurn(
             if (delta?.type === 'text_delta' && typeof delta.text === 'string') {
               text += delta.text
               onDelta(delta.text)
+            }
+            if (
+              delta?.type === 'thinking_delta' &&
+              typeof delta.thinking === 'string' &&
+              delta.thinking
+            ) {
+              onReasoning(delta.thinking)
             }
             if (delta?.type === 'input_json_delta') {
               const entry = pending.get(Number(event.index))
@@ -1032,6 +1180,16 @@ async function executeAgentTool(
 ): Promise<string> {
   const args = parseToolArguments(call.arguments)
   const label = toolLabel(call.name, args, config.locale)
+  const traceId = `tool_${call.id}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+  const startedAt = Date.now()
+  callbacks.onTrace?.({
+    type: 'tool-start',
+    id: traceId,
+    tool: call.name,
+    label: traceCategory(call.name, config.locale),
+    detail: traceToolDetail(call.name, args),
+    startedAt
+  })
   callbacks.onStatus(label)
   const result = await runMobileTool(call.name, args, {
     config,
@@ -1039,6 +1197,13 @@ async function executeAgentTool(
     onStatus: callbacks.onStatus,
     confirm: callbacks.confirm,
     confirmPhone
+  })
+  callbacks.onTrace?.({
+    type: 'tool-end',
+    id: traceId,
+    status: result.ok ? 'done' : 'error',
+    durationMs: Date.now() - startedAt,
+    output: result.result.slice(0, 800)
   })
   return JSON.stringify({
     ok: result.ok,
@@ -1103,6 +1268,9 @@ export async function sendStandaloneAgent(
             ? 'Continuing…'
             : 'Продолжаю…'
       )
+      const thoughtId = `thought_${step}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+      const thoughtStartedAt = Date.now()
+      callbacks.onTrace?.({ type: 'thought-start', id: thoughtId, startedAt: thoughtStartedAt })
       const turn = await streamAnthropicAgentTurn(
         config,
         providerMessages,
@@ -1112,8 +1280,16 @@ export async function sendStandaloneAgent(
           finalText += delta
           callbacks.onDelta(delta)
         },
+        (delta) => {
+          callbacks.onTrace?.({ type: 'thought-delta', id: thoughtId, delta })
+        },
         signal
       )
+      callbacks.onTrace?.({
+        type: 'thought-end',
+        id: thoughtId,
+        durationMs: Date.now() - thoughtStartedAt
+      })
       if (!turn.calls.length) {
         return finalText.trim() || lastToolResult || 'No answer.'
       }
@@ -1159,6 +1335,9 @@ export async function sendStandaloneAgent(
           ? 'Continuing…'
           : 'Продолжаю…'
     )
+    const thoughtId = `thought_${step}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+    const thoughtStartedAt = Date.now()
+    callbacks.onTrace?.({ type: 'thought-start', id: thoughtId, startedAt: thoughtStartedAt })
     const turn = await streamOpenAiAgentTurn(
       config,
       providerMessages,
@@ -1167,8 +1346,16 @@ export async function sendStandaloneAgent(
         finalText += delta
         callbacks.onDelta(delta)
       },
+      (delta) => {
+        callbacks.onTrace?.({ type: 'thought-delta', id: thoughtId, delta })
+      },
       signal
     )
+    callbacks.onTrace?.({
+      type: 'thought-end',
+      id: thoughtId,
+      durationMs: Date.now() - thoughtStartedAt
+    })
     if (!turn.calls.length) {
       return finalText.trim() || lastToolResult || 'No answer.'
     }

@@ -118,8 +118,7 @@ public class AssistantAccessibilityService extends AccessibilityService {
                 || checkable
                 || selected
                 || checked
-                || focused
-                || !viewId.isEmpty();
+                || focused;
         if (useful) {
             nodeCounter++;
             String id = "n" + nodeCounter;
