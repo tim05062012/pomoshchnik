@@ -257,6 +257,8 @@ function actionDescription(
 function confirmationReason(action: string, locale: 'ru' | 'en'): string {
   if (locale === 'en') {
     switch (action) {
+      case 'browser':
+        return 'The assistant will open and control a browser window on this computer.'
       case 'launch':
         return 'The assistant will launch an application or URL on this computer.'
       case 'type':
@@ -271,6 +273,8 @@ function confirmationReason(action: string, locale: 'ru' | 'en'): string {
     }
   }
   switch (action) {
+    case 'browser':
+      return 'Ассистент откроет браузер и будет управлять страницами на этом компьютере.'
     case 'launch':
       return 'Ассистент запустит приложение или откроет ссылку на этом компьютере.'
     case 'type':
@@ -285,7 +289,7 @@ function confirmationReason(action: string, locale: 'ru' | 'en'): string {
   }
 }
 
-async function approveComputerUse(
+export async function approveComputerUse(
   ctx: ToolContext,
   action: string,
   command: string,
@@ -308,7 +312,7 @@ async function approveComputerUse(
   return allowed
 }
 
-function disabledMessage(locale: 'ru' | 'en'): string {
+export function disabledMessage(locale: 'ru' | 'en'): string {
   return locale === 'en'
     ? 'Computer control is disabled in Settings → Behavior.'
     : 'Управление компьютером выключено в «Настройки → Поведение».'

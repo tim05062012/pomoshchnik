@@ -1,6 +1,6 @@
 {
   "name": "pomoshchnik",
-  "version": "1.6.2",
+  "version": "1.6.3",
   "description": "Assistant: desktop AI chat with BYOK, OAuth, MCP and documents",
   "main": "./out/main/index.js",
   "author": "Pomoshchnik",
@@ -35,7 +35,8 @@
     "openai": "^7.68.0",
     "pptxgenjs": "^4.0.1",
     "turndown": "^7.2.5",
-    "unpdf": "^2.2.3"
+    "unpdf": "^2.2.3",
+    "playwright-core": "^1.65.2"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
@@ -50,7 +51,6 @@
     "electron-vite": "^6.0.0",
     "lucide-react": "^1.86.0",
     "marked": "^18.4.0",
-    "playwright-core": "^1.65.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tsx": "^4.20.0",

@@ -15,6 +15,7 @@ import { getSettings } from './settings'
 import { mcpManager } from './mcp'
 import { pluginManager } from './plugins/manager'
 import { initUpdater, isInstallingUpdate } from './updater'
+import { closeBrowser } from './tools/browser'
 import { warmKnowledgeIndex } from './rag'
 import { startCompanionServer } from './companion'
 import { syncNow } from './sync'
@@ -236,7 +237,11 @@ if (!gotLock) {
       app.quit()
     }
     const timer = setTimeout(finish, 2500)
-    void Promise.allSettled([mcpManager.closeAll(), pluginManager.closeAll()]).finally(() => {
+    void Promise.allSettled([
+      mcpManager.closeAll(),
+      pluginManager.closeAll(),
+      closeBrowser()
+    ]).finally(() => {
       clearTimeout(timer)
       finish()
     })

@@ -88,6 +88,7 @@ The assistant can call tools on its own and keeps working until it produces a fi
 - Local knowledge base (RAG) over a folder or the whole computer, with automatic context injection and a `search_knowledge` tool.
 - **Terminal** (`run_command`) — PowerShell on Windows, bash elsewhere. Dangerous-command confirmation by default; optional "confirm everything" and YOLO modes; timeout, output cap and command log.
 - **PC control** (`computer_snapshot` / `computer_action`) — reads the Windows UI Automation tree instead of screenshots, then clicks, selects and types by element id. Works with text-only models; confirmation once per task by default (or every action / YOLO).
+- **Browser automation** (`browser_open` / `browser_snapshot` / `browser_action`) — drives a real Chrome/Edge window with a persistent profile using a compact DOM tree with element refs. Read pages, fill fields, click buttons and navigate websites without vision models.
 - Manage MCP servers and plugins just by asking.
 - **Safety net:** if a model stops after a tool call without writing an answer, Assistant asks it once more for a final response and falls back to the tool output instead of showing an empty message.
 

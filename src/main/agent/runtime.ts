@@ -32,6 +32,7 @@ import {
 import { makeCallView } from '../tools/types'
 import type { ToolDefinition, ToolContext, ToolOutcome } from '../tools/types'
 import { computerTools } from '../tools/computer'
+import { browserTools } from '../tools/browser'
 import { buildSystemPrompt } from './system-prompt'
 import { extractDsmlToolCalls, safeStreamingPrefix } from './dsml'
 import { describeError } from './errors'
@@ -61,6 +62,7 @@ const builtinTools = new Map<string, ToolDefinition>(
     ...knowledgeTools,
     ...terminalTools,
     ...computerTools,
+    ...browserTools,
     ...moderationTools
   ].map(
     (tool) => [tool.name, tool]
@@ -456,7 +458,9 @@ function toolsForModel(): Array<Record<string, unknown>> {
   const guardEnabled = settings.chat.insultGuard
   for (const tool of builtinTools.values()) {
     if (tool.name === 'run_command' && !terminalEnabled) continue
-    if (tool.name.startsWith('computer_') && !computerEnabled) continue
+    if ((tool.name.startsWith('computer_') || tool.name.startsWith('browser_')) && !computerEnabled) {
+      continue
+    }
     if (tool.name === 'block_chat' && !guardEnabled) continue
     tools.push({
       type: 'function',

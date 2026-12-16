@@ -2,6 +2,14 @@
 
 All notable changes to Assistant are documented here.
 
+## [1.6.3] — 2026-12-17
+
+- **Desktop browser agent**: new `browser_open`, `browser_snapshot` and `browser_action` tools automate a real Chrome/Edge window with a persistent profile (logins and cookies are kept).
+- `browser_snapshot` returns a compact structured page tree — title/URL, headings, text, links, buttons, inputs, selects and values with refs — so text-only models can read and fill websites without screenshots.
+- `browser_action` supports click, fill, press, select, check/uncheck, scroll, wait, back and reload by element ref.
+- Browser control uses the same confirmation flow as PC control (once per task / every action / YOLO) and opens HTTPS/HTTP URLs only.
+- `playwright-core` is now a production dependency and unpacked from asar; the browser is closed cleanly when Assistant quits.
+
 ## [1.6.2] — 2026-12-15
 
 - **Notification access on Android**: new NotificationListenerService + `phone_notifications` agent tool summarize active notifications/messages; Settings shows status and opens Android notification-access settings.
