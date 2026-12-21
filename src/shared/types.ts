@@ -45,6 +45,8 @@ export interface ChatMessage {
   role: 'user' | 'assistant'
   content: string
   createdAt: number
+  /** Model reasoning (thinking) shown in the activity trace when available. */
+  reasoning?: string
   attachments?: AttachmentRef[]
   toolCalls?: ToolCallView[]
   error?: string

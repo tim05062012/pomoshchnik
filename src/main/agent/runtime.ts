@@ -48,7 +48,7 @@ import type {
   ToolCallView
 } from '../../shared/types'
 
-const MAX_STEPS = 12
+const MAX_STEPS = 20
 const TOOL_RESULT_LIMIT = 60_000
 const TOOL_TIMEOUT = 180_000
 
@@ -591,6 +591,9 @@ async function runAgent(
   const runId = randomUUID()
 
   let finalText = ''
+  let reasoningText = ''
+  let gotFinalAnswer = false
+  let suppressSeparator = false
   const allCalls: ToolCallView[] = []
   let assistantSaved = false
   let blockedDuringRun = false
@@ -603,6 +606,7 @@ async function runAgent(
       role: 'assistant',
       content: finalText.trim(),
       createdAt: Date.now(),
+      reasoning: reasoningText.trim() ? reasoningText.trim() : undefined,
       toolCalls: allCalls.length ? allCalls : undefined,
       ...extra
     }
@@ -821,24 +825,30 @@ async function runAgent(
 
       const appendStepText = (chunk: string): void => {
         if (!chunk) return
-        if (!stepHasText && finalText.trim()) {
+        if (!stepHasText && finalText.trim() && !suppressSeparator) {
           emit({ type: 'text-delta', text: '\n\n' })
           finalText += '\n\n'
         }
+        suppressSeparator = false
         stepHasText = true
         stepText += chunk
         finalText += chunk
         emit({ type: 'text-delta', text: chunk })
       }
 
+      let finishReason = ''
       for await (const chunk of stream) {
         if (signal.aborted) throw new Error('__aborted__')
         const choice = chunk?.choices?.[0]
+        if (typeof choice?.finish_reason === 'string' && choice.finish_reason) {
+          finishReason = choice.finish_reason
+        }
         const delta = choice?.delta
         if (!delta) continue
 
         const reasoning = delta.reasoning_content ?? delta.reasoning
         if (typeof reasoning === 'string' && reasoning) {
+          reasoningText += reasoning
           emit({ type: 'reasoning-delta', text: reasoning })
         }
 
@@ -904,6 +914,20 @@ async function runAgent(
       ]
 
       if (!calls.length) {
+        if (finishReason === 'length' && stepText.trim() && step < MAX_STEPS - 1) {
+          messages.push({ role: 'assistant', content: stepText })
+          messages.push({
+            role: 'system',
+            content:
+              locale === 'en'
+                ? 'Your previous answer was cut off by the output limit. Continue from exactly where you stopped. Do not repeat earlier text and do not call tools.'
+                : 'Предыдущий ответ был обрезан лимитом вывода. Продолжи с того места, где остановился. Не повторяй уже написанное и не вызывай инструменты.'
+          })
+          suppressSeparator = true
+          emit({ type: 'status', text: translate(locale, 'Продолжаю ответ…') })
+          continue
+        }
+        gotFinalAnswer = Boolean(stepText.trim())
         break
       }
 
@@ -1020,10 +1044,13 @@ async function runAgent(
       return
     }
 
-    // Some models finish after a tool call without writing a single word.
-    // Ask once more for a plain answer, then fall back to the tool results.
-    if (!finalText.trim()) {
+    // Some models finish after a tool call without a final answer, or hit the
+    // step limit in the middle of a complex task. Ask once more with tools
+    // disabled, then append the tool results if the model stays silent.
+    if (!gotFinalAnswer) {
       emit({ type: 'status', text: translate(locale, 'Формулирую ответ…') })
+      const hadPreamble = Boolean(finalText.trim())
+      let finalAdded = false
       try {
         messages.push({
           role: 'system',
@@ -1045,8 +1072,19 @@ async function runAgent(
         )
         for await (const chunk of finalStream) {
           if (signal.aborted) throw new Error('__aborted__')
-          const delta = chunk?.choices?.[0]?.delta
+          const choice = chunk?.choices?.[0]
+          const delta = choice?.delta
+          const reasoning = delta?.reasoning_content ?? delta?.reasoning
+          if (typeof reasoning === 'string' && reasoning) {
+            reasoningText += reasoning
+            emit({ type: 'reasoning-delta', text: reasoning })
+          }
           if (typeof delta?.content === 'string' && delta.content) {
+            if (!finalAdded && hadPreamble) {
+              finalText += '\n\n'
+              emit({ type: 'text-delta', text: '\n\n' })
+            }
+            finalAdded = true
             finalText += delta.content
             emit({ type: 'text-delta', text: delta.content })
           }
@@ -1056,19 +1094,21 @@ async function runAgent(
         // Fall through to the tool-result fallback below.
       }
 
-      if (!finalText.trim()) {
+      if (!finalAdded) {
         const lastDone = [...allCalls]
           .reverse()
           .find((call) => call.status === 'done' && call.summary?.trim())
-        finalText = lastDone?.summary?.trim()
+        const tail = lastDone?.summary?.trim()
           ? `${translate(locale, 'Вот что удалось получить:')}\n\n${lastDone.summary
               .trim()
-              .slice(0, 4000)}`
+              .slice(0, 6000)}`
           : translate(
               locale,
-              'Модель не вернула ответ. Попробуйте повторить запрос или выбрать другую модель.'
+              'Модель не вернула итоговый ответ. Попробуйте повторить запрос или выбрать другую модель.'
             )
-        emit({ type: 'text-delta', text: finalText })
+        const prefix = finalText.trim() ? '\n\n' : ''
+        finalText += prefix + tail
+        emit({ type: 'text-delta', text: prefix + tail })
       }
     }
 

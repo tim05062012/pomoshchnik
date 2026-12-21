@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Copy, Pencil, RotateCcw, Volume2, VolumeX } from 'lucide-react'
+import { ChevronDown, Copy, Pencil, RotateCcw, Volume2, VolumeX } from 'lucide-react'
 import type { ChatMessage } from '../../../shared/types'
 import { formatDate } from '../utils'
 import { useI18n } from '../i18n'
@@ -7,6 +7,55 @@ import { AttachmentChip } from './Attachments'
 import { Logo } from './Logo'
 import { Markdown } from './Markdown'
 import { ToolActivity } from './ToolActivity'
+
+function ReasoningTrace({
+  text,
+  streaming,
+  startedAt
+}: {
+  text: string
+  streaming?: boolean
+  startedAt: number
+}): React.JSX.Element {
+  const { t, locale } = useI18n()
+  const [open, setOpen] = useState(Boolean(streaming))
+  const [now, setNow] = useState(() => Date.now())
+
+  useEffect(() => {
+    if (streaming) setOpen(true)
+  }, [streaming])
+
+  useEffect(() => {
+    if (!streaming) return undefined
+    setNow(Date.now())
+    const timer = window.setInterval(() => setNow(Date.now()), 500)
+    return () => window.clearInterval(timer)
+  }, [streaming])
+
+  const seconds = Math.max(1, Math.round(Math.max(0, now - startedAt) / 1000))
+  return (
+    <div className={`reasoning-box ${open ? 'open' : ''}`}>
+      <button
+        type="button"
+        className="reasoning-head"
+        onClick={() => setOpen((value) => !value)}
+        aria-expanded={open}
+      >
+        <span className="reasoning-title">
+          {t('Мысль')}
+          {streaming ? ` · ${seconds}${locale === 'en' ? 's' : ' с'}` : ''}
+        </span>
+        <ChevronDown size={15} className={`reasoning-chevron ${open ? 'open' : ''}`} />
+      </button>
+      {open ? (
+        <div className="reasoning-text">
+          {text}
+          {streaming ? <span className="stream-caret" /> : null}
+        </div>
+      ) : null}
+    </div>
+  )
+}
 
 interface Props {
   message: ChatMessage
@@ -30,6 +79,14 @@ export function MessageBubble({
   const { t, locale } = useI18n()
   const [copied, setCopied] = useState(false)
   const [reading, setReading] = useState(false)
+  const [now, setNow] = useState(() => Date.now())
+
+  useEffect(() => {
+    if (!streaming) return undefined
+    setNow(Date.now())
+    const timer = window.setInterval(() => setNow(Date.now()), 500)
+    return () => window.clearInterval(timer)
+  }, [streaming])
 
   useEffect(() => {
     return () => {
@@ -94,8 +151,10 @@ export function MessageBubble({
 
   const hasTools = Boolean(message.toolCalls?.length)
   const hasContent = Boolean(message.content.trim())
-  const showTyping = streaming && !hasContent && !hasTools
-  const showStatus = streaming && !hasContent
+  const reasoning = message.reasoning?.trim() ?? ''
+  const showTyping = streaming && !hasContent && !hasTools && !reasoning
+  const showStatus = streaming && !hasContent && !reasoning
+  const elapsed = Math.max(0, Math.round((now - message.createdAt) / 1000))
 
   return (
     <div className="message assistant">
@@ -109,6 +168,10 @@ export function MessageBubble({
         </div>
 
         {message.error ? <div className="message-error">{message.error}</div> : null}
+
+        {reasoning ? (
+          <ReasoningTrace text={reasoning} streaming={streaming} startedAt={message.createdAt} />
+        ) : null}
 
         {message.toolCalls?.length ? (
           <div className="tool-list">
@@ -135,7 +198,12 @@ export function MessageBubble({
           </div>
         ) : null}
 
-        {showStatus && status ? <div className="stream-status">{status}</div> : null}
+        {showStatus && status ? (
+          <div className="stream-status">
+            {status} · {elapsed}
+            {locale === 'en' ? 's' : ' с'}
+          </div>
+        ) : null}
 
         {message.aborted ? <div className="message-note">{t('Остановлено')}</div> : null}
 

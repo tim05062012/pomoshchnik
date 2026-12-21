@@ -1272,7 +1272,32 @@ export async function sendStandaloneAgent(
 
   let finalText = ''
   let lastToolResult = ''
-  const MAX_STEPS = 8
+  let lastToolText = ''
+  const MAX_STEPS = 12
+  const recoveryInstruction =
+    config.locale === 'en'
+      ? 'Give the final answer now. Do not call any tools. Use all results above and answer the user directly, completely and in the user language.'
+      : 'Дай итоговый ответ сейчас. Не вызывай инструменты. Используй все результаты выше и ответь пользователю напрямую, полностью и на языке пользователя.'
+  const fallbackTail = (): string => {
+    const text = lastToolText.trim()
+    if (text) {
+      return `${
+        config.locale === 'en' ? 'Here is what I found:' : 'Вот что удалось получить:'
+      }\n\n${text.slice(0, 6000)}`
+    }
+    return config.locale === 'en'
+      ? 'The model did not produce a final answer. Try again or pick another model.'
+      : 'Модель не вернула итоговый ответ. Попробуйте повторить запрос или выбрать другую модель.'
+  }
+  const rememberToolResult = (raw: string): void => {
+    lastToolResult = raw
+    try {
+      const parsed = JSON.parse(raw) as { result?: unknown }
+      if (typeof parsed.result === 'string') lastToolText = parsed.result
+    } catch {
+      // keep the previous readable result
+    }
+  }
 
   if (preset.protocol === 'anthropic') {
     const providerMessages: Array<Record<string, unknown>> = anthropicMessages(
@@ -1280,6 +1305,7 @@ export async function sendStandaloneAgent(
       system,
       config.model
     )
+    let gotFinal = false
     for (let step = 0; step < MAX_STEPS; step++) {
       if (signal.aborted) throw new Error('AbortError')
       callbacks.onStatus(
@@ -1314,7 +1340,8 @@ export async function sendStandaloneAgent(
         durationMs: Date.now() - thoughtStartedAt
       })
       if (!turn.calls.length) {
-        return finalText.trim() || lastToolResult || 'No answer.'
+        if (turn.text.trim()) gotFinal = true
+        break
       }
       const content: Array<Record<string, unknown>> = []
       if (turn.text) content.push({ type: 'text', text: turn.text })
@@ -1330,7 +1357,7 @@ export async function sendStandaloneAgent(
       const toolResults: Array<Record<string, unknown>> = []
       for (const call of turn.calls) {
         const result = await executeAgentTool(call, callbacks, config, confirmPhone)
-        lastToolResult = result
+        rememberToolResult(result)
         toolResults.push({
           type: 'tool_result',
           tool_use_id: call.id,
@@ -1339,7 +1366,52 @@ export async function sendStandaloneAgent(
       }
       providerMessages.push({ role: 'user', content: toolResults })
     }
-    return finalText.trim() || lastToolResult || 'No answer.'
+
+    if (!gotFinal) {
+      callbacks.onStatus(config.locale === 'en' ? 'Writing the answer…' : 'Формулирую ответ…')
+      const thoughtId = `thought_final_${Date.now()}`
+      const thoughtStartedAt = Date.now()
+      callbacks.onTrace?.({ type: 'thought-start', id: thoughtId, startedAt: thoughtStartedAt })
+      const hadPreamble = Boolean(finalText.trim())
+      let added = false
+      try {
+        const recovery = await streamAnthropicAgentTurn(
+          config,
+          providerMessages,
+          `${system}\n\n${recoveryInstruction}`,
+          false,
+          (delta) => {
+            if (!added && hadPreamble) {
+              finalText += '\n\n'
+              callbacks.onDelta('\n\n')
+            }
+            added = true
+            finalText += delta
+            callbacks.onDelta(delta)
+          },
+          (delta) => {
+            callbacks.onTrace?.({ type: 'thought-delta', id: thoughtId, delta })
+          },
+          signal
+        )
+        if (!recovery.text.trim()) added = false
+      } catch (error) {
+        if (signal.aborted) throw error
+      } finally {
+        callbacks.onTrace?.({
+          type: 'thought-end',
+          id: thoughtId,
+          durationMs: Date.now() - thoughtStartedAt
+        })
+      }
+      if (!added) {
+        const prefix = finalText.trim() ? '\n\n' : ''
+        const tail = fallbackTail()
+        finalText += prefix + tail
+        callbacks.onDelta(prefix + tail)
+      }
+    }
+    return finalText.trim() || 'No answer.'
   }
 
   const providerMessages: Array<Record<string, unknown>> = openAiMessages(
@@ -1347,6 +1419,7 @@ export async function sendStandaloneAgent(
     system,
     config.model
   )
+  let gotFinal = false
   for (let step = 0; step < MAX_STEPS; step++) {
     if (signal.aborted) throw new Error('AbortError')
     callbacks.onStatus(
@@ -1380,7 +1453,8 @@ export async function sendStandaloneAgent(
       durationMs: Date.now() - thoughtStartedAt
     })
     if (!turn.calls.length) {
-      return finalText.trim() || lastToolResult || 'No answer.'
+      if (turn.text.trim()) gotFinal = true
+      break
     }
     providerMessages.push({
       role: 'assistant',
@@ -1393,7 +1467,7 @@ export async function sendStandaloneAgent(
     })
     for (const call of turn.calls) {
       const result = await executeAgentTool(call, callbacks, config, confirmPhone)
-      lastToolResult = result
+      rememberToolResult(result)
       providerMessages.push({
         role: 'tool',
         tool_call_id: call.id,
@@ -1401,7 +1475,52 @@ export async function sendStandaloneAgent(
       })
     }
   }
-  return finalText.trim() || lastToolResult || 'No answer.'
+
+  if (!gotFinal) {
+    callbacks.onStatus(config.locale === 'en' ? 'Writing the answer…' : 'Формулирую ответ…')
+    const thoughtId = `thought_final_${Date.now()}`
+    const thoughtStartedAt = Date.now()
+    callbacks.onTrace?.({ type: 'thought-start', id: thoughtId, startedAt: thoughtStartedAt })
+    const hadPreamble = Boolean(finalText.trim())
+    let added = false
+    try {
+      providerMessages.push({ role: 'system', content: recoveryInstruction })
+      const recovery = await streamOpenAiAgentTurn(
+        config,
+        providerMessages,
+        false,
+        (delta) => {
+          if (!added && hadPreamble) {
+            finalText += '\n\n'
+            callbacks.onDelta('\n\n')
+          }
+          added = true
+          finalText += delta
+          callbacks.onDelta(delta)
+        },
+        (delta) => {
+          callbacks.onTrace?.({ type: 'thought-delta', id: thoughtId, delta })
+        },
+        signal
+      )
+      if (!recovery.text.trim()) added = false
+    } catch (error) {
+      if (signal.aborted) throw error
+    } finally {
+      callbacks.onTrace?.({
+        type: 'thought-end',
+        id: thoughtId,
+        durationMs: Date.now() - thoughtStartedAt
+      })
+    }
+    if (!added) {
+      const prefix = finalText.trim() ? '\n\n' : ''
+      const tail = fallbackTail()
+      finalText += prefix + tail
+      callbacks.onDelta(prefix + tail)
+    }
+  }
+  return finalText.trim() || 'No answer.'
 }
 
 export async function sendStandalone(

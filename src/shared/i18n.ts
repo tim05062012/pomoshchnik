@@ -717,6 +717,10 @@ const EN: Record<string, string> = {
   'Вот что удалось получить:': 'Here is what I found:',
   'Модель не вернула ответ. Попробуйте повторить запрос или выбрать другую модель.':
     'The model returned no answer. Try again or pick another model.',
+  'Модель не вернула итоговый ответ. Попробуйте повторить запрос или выбрать другую модель.':
+    'The model did not produce a final answer. Try again or pick another model.',
+  'Мысль': 'Thought',
+  'Продолжаю ответ…': 'Continuing the answer…',
   'Подтверждение команд': 'Command confirmation',
   'Только опасные': 'Dangerous only',
   'Все команды': 'All commands',

@@ -681,6 +681,7 @@ export default function App(): React.JSX.Element {
         role: 'assistant',
         content: currentStream.text,
         createdAt: currentStream.startedAt,
+        reasoning: currentStream.reasoning || undefined,
         toolCalls: currentStream.toolCalls.length ? currentStream.toolCalls : undefined,
         research: researchMode
       }

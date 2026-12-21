@@ -2,6 +2,16 @@
 
 All notable changes to Assistant are documented here.
 
+## [1.6.4] — 2026-12-22
+
+- **Thinking is visible on Windows**: live reasoning (`reasoning_content` / `reasoning`) appears in a collapsible “Мысль” block with a running timer; the status line shows elapsed time instead of a frozen “Думаю…”. Reasoning is saved with the assistant message and can be expanded later.
+- **No more abruptly ended answers on complex tasks**:
+  - Desktop agent step limit raised from 12 to 20 and Android from 8 to 12.
+  - If the model finishes with tools but no final answer (or hits the step limit), Assistant makes one extra no-tools request for a complete final answer and appends the last tool result if the model stays silent.
+  - If an answer is cut off by the output length limit (`finish_reason=length`), Assistant asks the model to continue from where it stopped.
+- Mobile agent loop has the same final-answer recovery and extended step budget.
+- Added Russian/English translations for the new thinking and continuation statuses.
+
 ## [1.6.3] — 2026-12-17
 
 - **Desktop browser agent**: new `browser_open`, `browser_snapshot` and `browser_action` tools automate a real Chrome/Edge window with a persistent profile (logins and cookies are kept).
